@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useHorizontalMode } from '@/utils/hooks'
 import PageContent from '@/components/PageContent'
+import DownloadProgress from '@/components/common/DownloadProgress'
 import { setComponentId } from '@/core/common'
 import { COMPONENT_IDS } from '@/config/constant'
 import Vertical from './Vertical'
@@ -33,6 +34,7 @@ export default ({ componentId }: Props) => {
           ? <Horizontal />
           : <Vertical />
       }
+      <DownloadProgress />
     </PageContent>
   )
 }
