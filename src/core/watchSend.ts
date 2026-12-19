@@ -20,7 +20,65 @@ const guessExt = (url: string) => {
   return m ? m[1].toLowerCase() : 'mp3'
 }
 
-export const sendMusicToWatch = async({ musicInfo }: { musicInfo: LX.Music.MusicInfo }) => {
+export interface InterruptedSend {
+  musicInfo: LX.Music.MusicInfo
+  /** 手表协议里的稳定 id（hash 过），重复发送才能续传 */
+  id: string
+  name: string
+  singer: string
+  /** 中断原因，直接显示给用户 */
+  reason: string
+  at: number
+}
+
+let interrupted: InterruptedSend | null = null
+const interruptedListeners = new Set<() => void>()
+
+const emitInterrupted = () => {
+  interruptedListeners.forEach(fn => {
+    try {
+      fn()
+    } catch {}
+  })
+}
+
+/** 上一次中断的传输（设备页重挂载也还在，可以一键续传） */
+export const getInterruptedSend = () => interrupted
+
+export const addInterruptedSendListener = (listener: () => void) => {
+  interruptedListeners.add(listener)
+  return {
+    remove() {
+      interruptedListeners.delete(listener)
+    },
+  }
+}
+
+export const dismissInterruptedSend = () => {
+  interrupted = null
+  emitInterrupted()
+}
+
+const reasonOf = (e: any) => {
+  const code: string = e?.code ?? ''
+  const msg: string = e?.message ?? String(e)
+  switch (code) {
+    case 'not_connected': return '手表未连接，连上后可继续'
+    case 'timeout': return '手表没有回应（确认手表端 LX音乐 正在运行）'
+    case 'canceled': return '已取消这次同步'
+    case 'download_incomplete': return '音频没下载完'
+    case 'too_large': return '文件超过 32 MB，手表端不支持'
+    case 'signature_mismatch': return '签名校验失败：手机与手表签名不一致'
+    default: return msg || '未知错误'
+  }
+}
+
+/**
+ * 真正发送：先取音频地址，再发给手表。
+ * 音频在手机侧缓存在 watch_send/<id>.<ext>（原生用 Range 续传），手表侧按已写长度回 seq，
+ * 所以只要 id 不变，再发一次就是两端都从断点续传。
+ */
+const runSend = async(musicInfo: LX.Music.MusicInfo, quiet = false) => {
   if (!isWatchBridgeAvailable) {
     toast('当前安装包没有手表桥接模块，无法发送')
     return
@@ -28,36 +86,44 @@ export const sendMusicToWatch = async({ musicInfo }: { musicInfo: LX.Music.Music
   if (musicInfo.source === 'local') {
     toast('本地歌曲暂不支持发送到手表')
     return
-  } const info = musicInfo
+  }
+  const info = musicInfo
   const id = hashId(`${info.source}_${info.id}`)
   if (sendingIds.has(id)) {
     toast('这首歌正在发送到手表')
     return
   }
   sendingIds.add(id)
-  toast(`正在获取音频：${info.name}`)
+  const name = info.name || '未知歌曲'
+  const singer = info.singer || '未知歌手'
+  if (!quiet) toast(`正在获取音频：${name}`)
   try {
     const url = await getMusicUrl({ musicInfo })
     if (!url) throw new Error('没有拿到播放地址')
-    const res = await sendSongToWatch({
-      id,
-      url,
-      name: info.name || '未知歌曲',
-      singer: info.singer || '未知歌手',
-      ext: guessExt(url),
-    })
+    const res = await sendSongToWatch({ id, url, name, singer, ext: guessExt(url) })
+    // 传完（含“手表上已有”）就不再提示续传
+    if (interrupted?.id === id) {
+      interrupted = null
+      emitInterrupted()
+    }
     toast(res.skipped ? '手表上已有这首歌' : '已发送到手表，可在设备页查看')
   } catch (e: any) {
-    const code: string = e?.code ?? ''
-    const msg: string = e?.message ?? String(e)
-    if (code === 'not_connected') toast('手表未连接，请先到「设备」页连接手表')
-    else if (code === 'timeout') toast('手表没有回应，确认手表端 LX音乐 正在运行')
-    else if (code === 'canceled') toast('已取消这次同步')
-    else if (code === 'download_incomplete') toast('音频没下载完，再发一次会从断点继续')
-    else if (code === 'too_large') toast('文件超过 32 MB，手表端不支持')
-    else if (code === 'signature_mismatch') toast('签名校验失败：手机与手表签名不一致')
-    else toast('发送到手表失败：' + msg)
+    const reason = reasonOf(e)
+    interrupted = { musicInfo, id, name, singer, reason, at: Date.now() }
+    emitInterrupted()
+    toast(`发送未完成：${reason}，可在设备页点「重新传输」续传`)
   } finally {
     sendingIds.delete(id)
   }
+}
+
+export const sendMusicToWatch = async({ musicInfo }: { musicInfo: LX.Music.MusicInfo }) => {
+  await runSend(musicInfo)
+}
+
+/** 续传上一次中断的那首：重取地址（旧链接可能已过期），id 不变 → 手机缓存 Range + 手表 seq 双端续传 */
+export const resumeInterruptedSend = async() => {
+  const task = interrupted
+  if (!task) return
+  await runSend(task.musicInfo, true)
 }

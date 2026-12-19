@@ -25,6 +25,13 @@ import {
   type WatchStorage,
 } from '@/utils/watchBridge'
 import { matchWatchArt, DEFAULT_WATCH_ART } from './watchArt'
+import {
+  addInterruptedSendListener,
+  dismissInterruptedSend,
+  getInterruptedSend,
+  resumeInterruptedSend,
+  type InterruptedSend,
+} from '@/core/watchSend'
 
 const emptyStatus: WatchStatus = { sdk: false, host: false, connected: false, name: '', nodeId: '' }
 const emptyKeepAlive: WatchKeepAliveInfo = { service: false, ignoringBattery: false, enabled: false }
@@ -76,6 +83,9 @@ export default () => {
   const [songs, setSongs] = useState<WatchSong[]>(() => cache.songs)
   const [songsLoading, setSongsLoading] = useState(false)
   const [progress, setProgress] = useState<WatchSendProgress | null>(null)
+  // 上次中断的传输：留在设备页下方，可一键断点续传
+  const [interrupted, setInterrupted] = useState<InterruptedSend | null>(() => getInterruptedSend())
+  const [resumeBusy, setResumeBusy] = useState(false)
   const [keepAlive, setKeepAlive] = useState<WatchKeepAliveInfo>(() => cache.keepAlive)
   const [keepAliveBusy, setKeepAliveBusy] = useState(false)
   const [storage, setStorage] = useState<WatchStorage | null>(() => cache.storage)
@@ -238,6 +248,30 @@ export default () => {
       toast(errMsg(e, '探测失败'))
     }
   }, [])
+
+  // 订阅「上一次传输中断」，发送失败在别的页面也能反映到这里
+  useEffect(() => {
+    setInterrupted(getInterruptedSend())
+    const sub = addInterruptedSendListener(() => { setInterrupted(getInterruptedSend()) })
+    return () => { sub.remove() }
+  }, [])
+
+  /** 断点续传上一次中断的那首：id 不变，手机端走 Range、手表端从已写长度接着写 */
+  const handleResumeSend = useCallback(async() => {
+    if (resumeBusy) return
+    setResumeBusy(true)
+    setError('')
+    try {
+      await resumeInterruptedSend()
+      setInterrupted(getInterruptedSend())
+      setTimeout(() => {
+        void loadSongs()
+        void refreshStorage()
+      }, 600)
+    } finally {
+      setResumeBusy(false)
+    }
+  }, [resumeBusy, loadSongs, refreshStorage])
 
   const handleCancelSend = useCallback(async() => {
     await cancelWatchSend()
@@ -415,6 +449,43 @@ export default () => {
                   </TouchableOpacity>
                 </View>
               : null}
+            {progress.phase === 'error' && interrupted
+              ? <View style={styles.btnRow}>
+                  <TouchableOpacity
+                    style={{ ...styles.btn, backgroundColor: theme['c-primary'], opacity: resumeBusy ? 0.6 : 1 }}
+                    disabled={resumeBusy}
+                    onPress={() => { void handleResumeSend() }}
+                  >
+                    <Text size={12} color="#ffffff">{resumeBusy ? '正在续传…' : '重新传输'}</Text>
+                  </TouchableOpacity>
+                </View>
+              : null}
+          </View>
+        : null}
+
+      {interrupted && !(progress && progress.phase !== 'error')
+        ? <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
+            <Text style={styles.sectionTitle} size={14} color={theme['c-font']} numberOfLines={1}>
+              {`上次未传完：《${interrupted.name}》`}
+            </Text>
+            <Text style={styles.hint} size={12} color="#ffb020" numberOfLines={2}>
+              {interrupted.reason}
+            </Text>
+            <View style={styles.btnRow}>
+              <TouchableOpacity
+                style={{ ...styles.btn, backgroundColor: theme['c-primary'], opacity: resumeBusy ? 0.6 : 1 }}
+                disabled={resumeBusy}
+                onPress={() => { void handleResumeSend() }}
+              >
+                <Text size={13} color="#ffffff">{resumeBusy ? '正在续传…' : '重新传输（断点续传）'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ ...styles.btn, backgroundColor: theme['c-border-background'] }}
+                onPress={() => { dismissInterruptedSend(); setInterrupted(null) }}
+              >
+                <Text size={12} color={theme['c-font']}>忽略</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         : null}
 
