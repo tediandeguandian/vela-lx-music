@@ -372,3 +372,5 @@ export const matchWatchArt = (deviceName?: string | null): WatchArt | null => {
   return best
 }
 
+/** 默认机型图：未连接、或设备名还没上报时先用它（项目目标机型 REDMI Watch 5） */
+export const DEFAULT_WATCH_ART: WatchArt | null = matchWatchArt('REDMI Watch 5')

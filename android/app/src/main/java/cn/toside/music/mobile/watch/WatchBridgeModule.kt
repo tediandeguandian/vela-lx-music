@@ -68,6 +68,8 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
         // 后台保活开关存在 SharedPreferences，跨进程重启后仍然生效
         private const val PREF_NAME = "lxm_watch_bridge"
         private const val KEY_KEEPALIVE = "keepalive_enabled"
+        // 上次连上的手表名（Node.name）：断开或重启后仍能显示机型外观
+        private const val KEY_NODE_NAME = "last_node_name"
         // 手表端存储查询超时（手表要读文件系统统计，给足时间）
         private const val INFO_TIMEOUT_MS = 2500L
     }
@@ -93,6 +95,9 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
             prefs.getBoolean(KEY_KEEPALIVE, false)
         } catch (_: Throwable) {
             false
+        }
+        if (nodeName.isNullOrEmpty()) {
+            nodeName = try { prefs.getString(KEY_NODE_NAME, null) } catch (_: Throwable) { null }
         }
         // 上次退出时开关是开的：App 一起来就把服务挂上，不用等连接手表
         if (keepAliveEnabled) startKeepAliveNow(
@@ -493,6 +498,7 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
                 val node = WearSdk.connectedNode(reactContext)
                 nodeId = node.id
                 nodeName = node.name
+                if (node.name.isNotEmpty()) prefs.edit().putString(KEY_NODE_NAME, node.name).apply()
                 val perm = WearSdk.ensurePermissions(reactContext, node.id)
                 if (!perm.allGranted) {
                     throw WearSdkException("permission_denied", "未授予权限：${perm.denied.joinToString("、").ifEmpty { "未知权限" }}，请在系统弹窗中允许")

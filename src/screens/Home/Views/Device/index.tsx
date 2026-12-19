@@ -24,7 +24,7 @@ import {
   type WatchStatus,
   type WatchStorage,
 } from '@/utils/watchBridge'
-import { matchWatchArt } from './watchArt'
+import { matchWatchArt, DEFAULT_WATCH_ART } from './watchArt'
 
 const emptyStatus: WatchStatus = { sdk: false, host: false, connected: false, name: '', nodeId: '' }
 const emptyKeepAlive: WatchKeepAliveInfo = { service: false, ignoringBattery: false, enabled: false }
@@ -50,31 +50,6 @@ const phaseText = (p: WatchSendProgress) => {
     case 'error': return `发送失败：${p.error ?? '未知错误'}`
     default: return ''
   }
-}
-
-/** 兜底手表示意：设备名没匹配到机型图时用 View 画一个（按 432×514 长方圆角屏比例），不依赖图片资源 */
-const WatchFallback = ({ theme, connected, songCount }: { theme: LX.ActiveTheme, connected: boolean, songCount: number }) => {
-  const strapColor = theme['c-border-background']
-  const screenBg = connected ? '#0c1a12' : '#101215'
-  const barColor = connected ? '#245239' : '#212529'
-  return (
-    <View style={styles.art}>
-      <View style={{ ...styles.strap, backgroundColor: strapColor }} />
-      <View style={{ ...styles.body, borderColor: connected ? theme['c-primary'] : strapColor }}>
-        <View style={{ ...styles.screen, backgroundColor: screenBg }}>
-          <View style={styles.screenTop}>
-            <View style={{ ...styles.screenDot, backgroundColor: connected ? '#57d68d' : '#4a4a4a' }} />
-            <Text size={8} color={connected ? '#9fe0bf' : '#7a7a7a'}>{connected ? '在线' : '离线'}</Text>
-          </View>
-          <View style={{ ...styles.screenBar, width: 40, backgroundColor: barColor }} />
-          <View style={{ ...styles.screenBar, width: 30, backgroundColor: barColor }} />
-          <View style={{ ...styles.screenBar, width: 36, backgroundColor: barColor }} />
-          <Text size={8} color={connected ? '#7fbf9c' : '#6c6c6c'} style={styles.screenCount}>{songCount} 首</Text>
-        </View>
-      </View>
-      <View style={{ ...styles.strap, height: 26, backgroundColor: strapColor }} />
-    </View>
-  )
 }
 
 export default () => {
@@ -243,11 +218,9 @@ export default () => {
   const stateColor = status.connected ? theme['c-primary-font'] : theme['c-font-label']
   const bridgeMissing = !isWatchBridgeAvailable
 
-  // 按 SDK 上报的设备名匹配机型图与展示名（无线手表 → null → 用兜底示意）
-  const watchArt = matchWatchArt(status.name)
-  const watchType = status.connected
-    ? (watchArt?.displayName ?? (status.name || '未知手表'))
-    : '等待连接'
+  // 按 SDK 上报的设备名匹配机型图与展示名；未连接或还没拿到名字时沿用上次连接的机型（默认 REDMI Watch 5）
+  const watchArt = matchWatchArt(status.name) ?? DEFAULT_WATCH_ART
+  const watchType = watchArt?.displayName ?? (status.name || '未知手表')
   const songsTotal = songs.reduce((sum, item) => sum + (item.size ?? 0), 0)
   const usedBytes = storage ? (storage.used ?? 0) : songsTotal
   const totalBytes = storage?.total ?? 0
@@ -261,7 +234,7 @@ export default () => {
           <View style={styles.heroLeft}>
             {watchArt
               ? <Image source={watchArt.src} style={styles.artImg} resizeMode="contain" />
-              : <WatchFallback theme={theme} connected={status.connected} songCount={songs.length} />}
+              : null}
             <Text size={12} color={theme['c-font']} style={styles.artName} numberOfLines={1}>{watchType}</Text>
             <View style={{
               ...styles.artChip,
