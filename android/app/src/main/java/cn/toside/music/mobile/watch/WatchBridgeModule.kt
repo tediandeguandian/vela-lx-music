@@ -366,6 +366,7 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
             m.putString("name", nodeName ?: "")
             m.putString("nodeId", nodeId ?: "")
             promise.resolve(m)
+            if (!connected && nodeId != null) worker.execute { restoreConnectedIfAlive() }
         } catch (e: Throwable) {
             reject(promise, e)
         }
@@ -485,20 +486,11 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
             if (!WearSdk.isSdkPresent()) throw WearSdkException("sdk_unavailable", "安装包未内置小米穿戴 SDK")
             if (!WearSdk.isHostInstalled(reactContext)) throw WearSdkException("app_not_installed", "未安装小米运动健康，无法连接手表")
 
+            // 这两个回调在穿戴服务重绑/BLE 抖动时会误报，统一走 onLinkDown 核实
             WearSdk.registerServiceListener(reactContext, {
-                if (connected) {
-                    connected = false
-                    sendAbort(activeSendId)
-                    activeSendId = null
-                    if (!keepAliveEnabled) WatchKeepAliveService.stop(reactContext)
-                    emitJson("WatchConnection", JSONObject().apply { put("state", "disconnected"); put("message", "穿戴服务已断开") })
-                }
+                worker.execute { onLinkDown("穿戴服务已断开") }
             }, {
-                if (connected) {
-                    connected = false
-                    WatchKeepAliveService.stop(reactContext)
-                    emitJson("WatchConnection", JSONObject().apply { put("state", "disconnected"); put("message", "穿戴服务已断开") })
-                }
+                worker.execute { onLinkDown("穿戴服务已断开") }
             })
 
             try {
@@ -514,14 +506,17 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
                 if (!listenerOk) throw WearSdkException("unknown", "注册消息监听失败")
                 val queried = WearSdk.queryConnection(reactContext, node.id)
                 val subOk = WearSdk.subscribeConnection(reactContext, node.id) { ok ->
-                    val changed = connected != ok
-                    connected = ok
-                    if (changed) {
-                        if (ok) startKeepAlive() else if (!keepAliveEnabled) WatchKeepAliveService.stop(reactContext)
-                        emitJson("WatchConnection", JSONObject().apply {
-                            put("state", if (ok) "connected" else "disconnected")
-                            put("name", nodeName ?: "")
-                        })
+                    worker.execute {
+                        if (ok) {
+                            val changed = !connected
+                            connected = true
+                            if (changed) {
+                                startKeepAlive()
+                                emitJson("WatchConnection", JSONObject().apply { put("state", "connected"); put("name", nodeName ?: "") })
+                            }
+                        } else {
+                            onLinkDown("手表连接中断")
+                        }
                     }
                 }
                 if (queried == false || (queried == null && !subOk)) {
@@ -549,6 +544,54 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
             emitJson("WatchConnection", JSONObject().apply { put("state", "disconnected") })
             true
         }
+    }
+
+    /**
+     * 穿戴服务回调 / 连接订阅回调都会误报断开：服务重绑、息屏、连续传输大量分片时都可能来一发。
+     * 只有真的 query 不到连接才认断开，否则传输会被中途 abort，界面还会跳成「未连接」。
+     */
+    private fun onLinkDown(message: String) {
+        if (!connected) return
+        if (!confirmDisconnected()) {
+            // 误报：连接还在，只把保活服务拉起来，不发断开事件、不 abort 传输
+            startKeepAlive()
+            return
+        }
+        connected = false
+        sendAbort(activeSendId)
+        activeSendId = null
+        if (!keepAliveEnabled) WatchKeepAliveService.stop(reactContext)
+        emitJson("WatchConnection", JSONObject().apply { put("state", "disconnected"); put("message", message) })
+    }
+
+    /** 连续两次 query 都拿不到连接，才算真断开（单次可能撞上服务正忙） */
+    private fun confirmDisconnected(): Boolean {
+        val id = nodeId ?: return true
+        if (queryConnected(id)) return false
+        try {
+            Thread.sleep(500)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return !queryConnected(id)
+    }
+
+    private fun queryConnected(id: String): Boolean =
+        try {
+            WearSdk.queryConnection(reactContext, id) == true
+        } catch (_: Throwable) {
+            false
+        }
+
+    /** 状态被误报打成未连接后纠回来，顺带把保活服务拉起 */
+    private fun restoreConnectedIfAlive(): Boolean {
+        if (connected && nodeId != null) return true
+        val id = nodeId ?: return false
+        if (!queryConnected(id)) return false
+        connected = true
+        if (keepAliveEnabled) startKeepAlive()
+        emitJson("WatchConnection", JSONObject().apply { put("state", "connected"); put("name", nodeName ?: "") })
+        return true
     }
 
     private fun releaseResources() {
@@ -609,9 +652,15 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
     }
 
     private fun requireConnected(): String {
-        val id = nodeId
-        if (id == null || !connected) throw WearSdkException("not_connected", "手表未连接，请先点「连接手表」")
-        return id
+        val id = nodeId ?: throw WearSdkException("not_connected", "手表未连接，请先点「连接手表」")
+        if (connected) return id
+        // 可能被误报打成未连接：真还在连就直接放行，别让用户白点一次
+        if (queryConnected(id)) {
+            connected = true
+            if (keepAliveEnabled) startKeepAlive()
+            return id
+        }
+        throw WearSdkException("not_connected", "手表未连接，请先点「连接手表」")
     }
 
     @ReactMethod
