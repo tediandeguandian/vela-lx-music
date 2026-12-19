@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ScrollView, Switch, TouchableOpacity, View } from 'react-native'
+import { Image, ScrollView, Switch, TouchableOpacity, View } from 'react-native'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle, toast } from '@/utils/tools'
@@ -24,6 +24,7 @@ import {
   type WatchStatus,
   type WatchStorage,
 } from '@/utils/watchBridge'
+import { matchWatchArt } from './watchArt'
 
 const emptyStatus: WatchStatus = { sdk: false, host: false, connected: false, name: '', nodeId: '' }
 const emptyKeepAlive: WatchKeepAliveInfo = { service: false, ignoringBattery: false, enabled: false }
@@ -50,8 +51,8 @@ const phaseText = (p: WatchSendProgress) => {
   }
 }
 
-/** 手表示意图：按 Redmi Watch 5 的比例（432×514 长方圆角屏）用 View 画，不依赖图片资源 */
-const WatchArt = ({ theme, connected, songCount }: { theme: LX.ActiveTheme, connected: boolean, songCount: number }) => {
+/** 兜底手表示意：设备名没匹配到机型图时用 View 画一个（按 432×514 长方圆角屏比例），不依赖图片资源 */
+const WatchFallback = ({ theme, connected, songCount }: { theme: LX.ActiveTheme, connected: boolean, songCount: number }) => {
   const strapColor = theme['c-border-background']
   const screenBg = connected ? '#0c1a12' : '#101215'
   const barColor = connected ? '#245239' : '#212529'
@@ -241,6 +242,11 @@ export default () => {
   const stateColor = status.connected ? theme['c-primary-font'] : theme['c-font-label']
   const bridgeMissing = !isWatchBridgeAvailable
 
+  // 按 SDK 上报的设备名匹配机型图与展示名（无线手表 → null → 用兜底示意）
+  const watchArt = matchWatchArt(status.name)
+  const watchType = status.connected
+    ? (watchArt?.displayName ?? (status.name || '未知手表'))
+    : '等待连接'
   const songsTotal = songs.reduce((sum, item) => sum + (item.size ?? 0), 0)
   const usedBytes = storage ? (storage.used ?? 0) : songsTotal
   const totalBytes = storage?.total ?? 0
@@ -252,8 +258,18 @@ export default () => {
       <View style={styles.heroRow}>
         <View style={styles.heroLeft}>
           <View style={{ ...styles.artCard, backgroundColor: theme['c-primary-background'] }}>
-            <WatchArt theme={theme} connected={status.connected} songCount={songs.length} />
-            <Text size={10} color={theme['c-font-label']} style={styles.artCaption} numberOfLines={1}>Redmi Watch 5</Text>
+            {watchArt
+              ? <Image source={watchArt.src} style={styles.artImg} resizeMode="contain" />
+              : <WatchFallback theme={theme} connected={status.connected} songCount={songs.length} />}
+            <Text size={13} color={theme['c-font']} style={styles.artName} numberOfLines={1}>{watchType}</Text>
+            <View style={{
+              ...styles.artChip,
+              backgroundColor: status.connected ? 'rgba(87, 214, 141, 0.16)' : theme['c-border-background'],
+            }}>
+              <Text size={10} color={status.connected ? theme['c-primary-font'] : theme['c-font-label']} numberOfLines={1}>
+                {status.connected ? '已连接' : '未连接'}
+              </Text>
+            </View>
           </View>
 
           <View style={{ ...styles.storageCard, backgroundColor: theme['c-primary-background'] }}>
@@ -499,8 +515,19 @@ const styles = createStyle({
   screenCount: {
     marginTop: 2,
   },
-  artCaption: {
-    marginTop: 6,
+  artImg: {
+    width: 92,
+    height: 148,
+  },
+  artName: {
+    marginTop: 8,
+    fontWeight: '700',
+  },
+  artChip: {
+    marginTop: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
   },
   statusCard: {
     flex: 1,
