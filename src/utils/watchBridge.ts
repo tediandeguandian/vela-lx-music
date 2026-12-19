@@ -44,7 +44,8 @@ interface WatchBridgeNative {
   listSongs: () => Promise<string>
   removeSong: (id: string) => Promise<boolean>
   cancelSend: () => Promise<boolean>
-  sendSong: (opts: { url: string, name: string, singer: string, id?: string, ext?: string }) => Promise<string>
+  sendSong: (opts: { url?: string, localPath?: string, name: string, singer: string, id?: string, ext?: string }) => Promise<string>
+  pickLocalAudio: () => Promise<string>
   getKeepAliveInfo: () => Promise<{ service: boolean, ignoringBattery: boolean, enabled: boolean }>
   setKeepAlive: (enabled: boolean) => Promise<boolean>
   getWatchStorage: () => Promise<string>
@@ -108,9 +109,39 @@ export const cancelWatchSend = async() => {
   } catch {}
 }
 
-export const sendSongToWatch = async(opts: { url: string, name: string, singer: string, id?: string, ext?: string }): Promise<{ ok: boolean, size?: number, skipped?: boolean }> => {
+export interface LocalAudioFile {
+  /** content:// 或 file:// */
+  uri: string
+  name: string
+  size: number
+  ext: string
+}
+
+export const sendSongToWatch = async(opts: {
+  url?: string
+  /** 本地文件（content:// / file://）：与 url 二选一，直接读本地文件发给手表 */
+  localPath?: string
+  name: string
+  singer: string
+  id?: string
+  ext?: string
+}): Promise<{ ok: boolean, size?: number, skipped?: boolean }> => {
   if (!native) throw new Error('当前安装包未内置手表桥接模块')
   return parseJson(await native.sendSong(opts), { ok: false })
+}
+
+/** 打开系统文件选择器挑本地音频；用户取消返回空数组 */
+export const pickLocalAudioFiles = async(): Promise<LocalAudioFile[]> => {
+  if (!native) throw new Error('当前安装包未内置手表桥接模块')
+  // 系统选择器没回调（极少数机型会吞掉 onActivityResult）时别把界面卡在“正在处理”
+  const raw = await Promise.race([
+    native.pickLocalAudio(),
+    new Promise<string>((_resolve, reject) => {
+      setTimeout(() => { reject(new Error('打开文件选择器超时，请重试')) }, 180_000)
+    }),
+  ])
+  const list = parseJson<LocalAudioFile[]>(raw, [])
+  return Array.isArray(list) ? list : []
 }
 
 export interface WatchKeepAliveInfo {

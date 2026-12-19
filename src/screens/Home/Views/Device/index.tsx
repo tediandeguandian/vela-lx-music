@@ -14,6 +14,7 @@ import {
   getWatchStorage,
   isWatchBridgeAvailable,
   listWatchSongs,
+  pickLocalAudioFiles,
   pingWatch,
   removeWatchSong,
   requestIgnoreBatteryOptimizations,
@@ -31,6 +32,7 @@ import {
   dismissInterruptedSend,
   getInterruptedSend,
   resumeInterruptedSend,
+  sendLocalAudioFilesToWatch,
   type InterruptedSend,
 } from '@/core/watchSend'
 
@@ -89,6 +91,7 @@ export default () => {
   const [resumeBusy, setResumeBusy] = useState(false)
   const [keepAlive, setKeepAlive] = useState<WatchKeepAliveInfo>(() => cache.keepAlive)
   const [keepAliveBusy, setKeepAliveBusy] = useState(false)
+  const [localBusy, setLocalBusy] = useState(false)
   const [storage, setStorage] = useState<WatchStorage | null>(() => cache.storage)
   const connectedRef = useRef(cache.status.connected)
   const songsBusyRef = useRef(false)
@@ -247,6 +250,29 @@ export default () => {
       setKeepAliveBusy(false)
     }
   }, [keepAliveBusy, refreshKeepAlive])
+
+  /** 从手机本地选音频文件发给手表（可多选，逐首串行发送） */
+  const handlePickLocal = useCallback(async() => {
+    if (localBusy) return
+    if (!status.connected) {
+      toast('请先连接手表')
+      return
+    }
+    setLocalBusy(true)
+    setError('')
+    try {
+      const files = await pickLocalAudioFiles()
+      if (files.length === 0) return
+      const tooLarge = files.filter(f => f.size > 32 * 1024 * 1024)
+      const usable = files.filter(f => f.size <= 32 * 1024 * 1024)
+      if (tooLarge.length > 0) toast(`${tooLarge.length} 首超过 32 MB，已跳过`)
+      if (usable.length > 0) await sendLocalAudioFilesToWatch(usable)
+    } catch (e: unknown) {
+      setError(errMsg(e, '选择本地音乐失败'))
+    } finally {
+      setLocalBusy(false)
+    }
+  }, [localBusy, status.connected])
 
   const handlePing = useCallback(async() => {
     try {
@@ -497,6 +523,28 @@ export default () => {
           </View>
         : null}
 
+      <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
+        <Text style={styles.sectionTitle} size={14} color={theme['c-font']}>
+          从手机本地添加
+        </Text>
+        <Text style={styles.hint} size={12} color={theme['c-font-label']}>
+          选择手机里的音频文件直接传进手表，支持 MP3 / FLAC / M4A / AAC / WAV / OGG / APE，单首不超过 32 MB
+        </Text>
+        <TouchableOpacity
+          style={{
+            ...styles.btn,
+            backgroundColor: status.connected ? theme['c-primary'] : theme['c-border-background'],
+            opacity: localBusy ? 0.6 : 1,
+          }}
+          disabled={localBusy || !status.connected}
+          onPress={() => { void handlePickLocal() }}
+        >
+          <Text size={13} color={status.connected ? '#ffffff' : theme['c-font-label']}>
+            {localBusy ? '正在发送…' : '选择本地音乐'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle} size={15} color={theme['c-font']}>
           手表已下载歌曲{songs.length > 0 ? `（${songs.length}）` : ''}
@@ -521,7 +569,7 @@ export default () => {
           </View>
         : songs.length === 0 && !songsLoading
           ? <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
-              <Text style={styles.empty} size={13} color={theme['c-font-label']}>暂无歌曲。在「LX Music 伴侣」里打开歌曲菜单，点「发送到手表」</Text>
+              <Text style={styles.empty} size={13} color={theme['c-font-label']}>暂无歌曲。可以点上面的「选择本地音乐」，或在歌曲菜单里点「发送到手表」</Text>
             </View>
           : songs.map(item => (
               <View key={item.id} style={{ ...styles.songRow, backgroundColor: theme['c-primary-background'] }}>

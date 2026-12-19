@@ -1,8 +1,11 @@
 package cn.toside.music.mobile.watch
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +14,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.BaseActivityEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -20,6 +24,7 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
@@ -72,6 +77,8 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
         private const val KEY_NODE_NAME = "last_node_name"
         // 手表端存储查询超时（手表要读文件系统统计，给足时间）
         private const val INFO_TIMEOUT_MS = 2500L
+        // 选择本地音频的 requestCode（ACTION_OPEN_DOCUMENT）
+        private const val PICK_AUDIO_REQUEST = 0x1A31
     }
 
     private val worker = Executors.newSingleThreadExecutor { r ->
@@ -88,6 +95,52 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
     @Volatile private var keepAliveEnabled = false
     /** 当前正在发的歌（断开/失败时要给手表发 abort，别让它卡在同步界面） */
     @Volatile private var activeSendId: String? = null
+    /** 正在等系统文件选择器结果的 Promise */
+    @Volatile private var pickPromise: Promise? = null
+
+    /** 系统文件选择器回调：把选中的音频转成 { uri, name, size, ext } 列表 */
+    private val pickListener = object : BaseActivityEventListener() {
+        override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+            if (requestCode != PICK_AUDIO_REQUEST) return
+            val promise = pickPromise ?: return
+            pickPromise = null
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                promise.resolve("[]")
+                return
+            }
+            try {
+                val uris = ArrayList<Uri>()
+                val clip = data.clipData
+                if (clip != null) {
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                } else {
+                    data.data?.let { uris.add(it) }
+                }
+                val list = JSONArray()
+                uris.forEach { uri ->
+                    // 尽量拿到长期读权限，后面断点续传还能重新打开这个文件
+                    try {
+                        reactContext.contentResolver.takePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Throwable) {
+                    }
+                    val name = queryDisplayName(uri)
+                    list.put(JSONObject().apply {
+                        put("uri", uri.toString())
+                        put("name", name)
+                        put("size", querySize(uri))
+                        put("ext", resolveExt(null, name))
+                    })
+                }
+                promise.resolve(list.toString())
+            } catch (e: Throwable) {
+                promise.reject("pick_failed", e.message ?: "读取所选文件失败", e)
+            }
+        }
+    }
 
     override fun initialize() {
         super.initialize()
@@ -99,6 +152,7 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
         if (nodeName.isNullOrEmpty()) {
             nodeName = try { prefs.getString(KEY_NODE_NAME, null) } catch (_: Throwable) { null }
         }
+        reactContext.addActivityEventListener(pickListener)
         // 上次退出时开关是开的：App 一起来就把服务挂上，不用等连接手表
         if (keepAliveEnabled) startKeepAliveNow(
             "LX音乐 · 手表保活",
@@ -719,16 +773,54 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
      * 流程：下载音频到缓存 → song → 20KB/块 停等式发送（base64，每块等 ack）→ end → done。
      * 进度通过 WatchSendProgress 事件上报。
      */
+    /**
+     * 打开系统文件选择器挑本地音频，返回 JSON 数组字符串：[{ uri, name, size, ext }]
+     * 用户取消返回 "[]"。
+     */
+    @ReactMethod
+    fun pickLocalAudio(promise: Promise) {
+        val activity = reactContext.currentActivity
+        if (activity == null) {
+            promise.reject("no_activity", "当前没有可用的界面，无法打开文件选择器")
+            return
+        }
+        if (pickPromise != null) {
+            promise.reject("busy", "已经在选择文件了")
+            return
+        }
+        pickPromise = promise
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("audio/*", "application/octet-stream", "application/ogg")
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            activity.startActivityForResult(intent, PICK_AUDIO_REQUEST)
+        } catch (e: Throwable) {
+            pickPromise = null
+            promise.reject("pick_failed", e.message ?: "打开文件选择器失败", e)
+        }
+    }
+
     @ReactMethod
     fun sendSong(opts: ReadableMap, promise: Promise) {
         run(promise) {
             requireConnected()
-            val url = opts.getString("url") ?: throw WearSdkException("bad_args", "缺少音频地址")
+            val localPath = if (opts.hasKey("localPath")) opts.getString("localPath") else null
+            val url = if (localPath == null) opts.getString("url") else null
+            if (localPath == null && url == null) throw WearSdkException("bad_args", "缺少音频地址")
             val name = cleanText(opts.getString("name"), 40).ifEmpty { "未知歌曲" }
             val singer = cleanText(opts.getString("singer"), 40).ifEmpty { "未知歌手" }
             val rawId = if (opts.hasKey("id")) opts.getString("id") else null
             val id = sanitizeId(rawId)
-            val ext = resolveExt(if (opts.hasKey("ext")) opts.getString("ext") else null, url)
+            val givenExt = if (opts.hasKey("ext")) opts.getString("ext") else null
+            val ext = resolveExt(givenExt, localPath ?: url.orEmpty())
             if (ext.isEmpty()) throw WearSdkException("bad_ext", "不支持的音频格式")
 
             fun emitProgress(
@@ -767,7 +859,10 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
             var ok = false
             try {
                 emitProgress("download", 0, 0, 0)
-                size = download(url, file) { got, total ->
+                size = if (localPath != null) copyLocal(localPath, file) { got, total ->
+                    val pct = if (total > 0) ((got * 15) / total).toInt().coerceIn(0, 15) else 0
+                    emitProgress("download", pct, got, total)
+                } else download(url!!, file) { got, total ->
                     // 下载阶段只占进度表前 15%，发送阶段从 15% 起，
                     // 否则会出现「下载 100% → 发送 15%」的进度条倒退
                     val pct = if (total > 0) ((got * 15) / total).toInt().coerceIn(0, 15) else 0
@@ -896,6 +991,92 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
             return awaitWaiter(w, timeoutMs) ?: throw WearSdkException("timeout", "手表没有回应（${request.optString("type")}）")
         } finally {
             cancelWaiter(w)
+        }
+    }
+
+    /** 从 content:// 或 file:// 里读显示名（含扩展名） */
+    private fun queryDisplayName(uri: Uri): String {
+        if (uri.scheme == "file") return uri.lastPathSegment ?: "本地音频"
+        var cursor: Cursor? = null
+        try {
+            cursor = reactContext.contentResolver.query(uri, null, null, null, null)
+            if (cursor != null && cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val name = cursor.getString(idx)
+                    if (!name.isNullOrEmpty()) return name
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try { cursor?.close() } catch (_: Throwable) {}
+        }
+        return uri.lastPathSegment ?: "本地音频"
+    }
+
+    /** 读取文件大小，读不到返回 0（进度条按不确定处理） */
+    private fun querySize(uri: Uri): Long {
+        if (uri.scheme == "file") {
+            return try { File(uri.path ?: "").length() } catch (_: Throwable) { 0L }
+        }
+        var cursor: Cursor? = null
+        try {
+            cursor = reactContext.contentResolver.query(uri, null, null, null, null)
+            if (cursor != null && cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && !cursor.isNull(idx)) return cursor.getLong(idx)
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try { cursor?.close() } catch (_: Throwable) {}
+        }
+        return try {
+            reactContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    /**
+     * 把本地音频（content:// 或 file://）复制到发送缓存，供分片发送使用。
+     * 复制阶段和在线下载共用进度表前 15%，所以续传/进度表现一致。
+     */
+    private fun copyLocal(path: String, target: File, onProgress: (Long, Long) -> Unit): Long {
+        val uri = Uri.parse(path)
+        val total = querySize(uri)
+        if (target.isFile) target.delete()
+        var got = 0L
+        var lastReport = 0L
+        try {
+            val input = if (uri.scheme == "file") {
+                FileInputStream(File(uri.path ?: throw WearSdkException("bad_args", "本地文件路径无效")))
+            } else {
+                reactContext.contentResolver.openInputStream(uri)
+                    ?: throw WearSdkException("bad_args", "无法读取所选文件")
+            }
+            input.use { ins ->
+                FileOutputStream(target).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        got += n
+                        if (got > MAX_FILE) throw WearSdkException("too_large", "文件超过 32 MB 上限")
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport > 200) {
+                            lastReport = now
+                            onProgress(got, total)
+                        }
+                    }
+                    out.flush()
+                }
+            }
+            onProgress(got, total)
+            return got
+        } catch (e: Throwable) {
+            target.delete()
+            throw e
         }
     }
 

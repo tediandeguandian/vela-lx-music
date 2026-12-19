@@ -1,6 +1,6 @@
 import { getMusicUrl } from '@/core/music'
 import { toast } from '@/utils/tools'
-import { isWatchBridgeAvailable, sendSongToWatch } from '@/utils/watchBridge'
+import { isWatchBridgeAvailable, sendSongToWatch, type LocalAudioFile } from '@/utils/watchBridge'
 
 const sendingIds = new Set<string>()
 const urlExtRxp = /\.(mp3|flac|m4a|aac|wav|ogg|ape)(?:$|\?)/i
@@ -21,7 +21,10 @@ const guessExt = (url: string) => {
 }
 
 export interface InterruptedSend {
-  musicInfo: LX.Music.MusicInfo
+  /** 在线歌曲（在线源）；与 localFile 二选一 */
+  musicInfo?: LX.Music.MusicInfo
+  /** 本地文件（从手机上传的） */
+  localFile?: LocalAudioFile
   /** 手表协议里的稳定 id（hash 过），重复发送才能续传 */
   id: string
   name: string
@@ -121,9 +124,68 @@ export const sendMusicToWatch = async({ musicInfo }: { musicInfo: LX.Music.Music
   await runSend(musicInfo)
 }
 
+/** 本地文件名常见写法「歌手 - 歌名.mp3」，拆不开就整体当歌名 */
+const splitLocalName = (fileName: string) => {
+  const base = fileName.replace(/\.[A-Za-z0-9]{1,5}$/, '').trim()
+  const m = /^(.+?)\s+-\s+(.+)$/.exec(base)
+  if (m) return { singer: m[1].trim(), name: m[2].trim() }
+  return { singer: '本地文件', name: base || '本地音频' }
+}
+
+const runLocalSend = async(file: LocalAudioFile, quiet = false) => {
+  if (!isWatchBridgeAvailable) {
+    toast('当前安装包没有手表桥接模块，无法发送')
+    return false
+  }
+  const id = hashId(`local_${file.uri}_${file.size}`)
+  if (sendingIds.has(id)) {
+    toast(`《${splitLocalName(file.name).name}》正在发送到手表`)
+    return false
+  }
+  sendingIds.add(id)
+  const { name, singer } = splitLocalName(file.name)
+  if (!quiet) toast(`正在读取本地文件：${name}`)
+  try {
+    const res = await sendSongToWatch({
+      id,
+      localPath: file.uri,
+      name,
+      singer,
+      ext: file.ext || guessExt(file.name),
+    })
+    if (interrupted?.id === id) {
+      interrupted = null
+      emitInterrupted()
+    }
+    toast(res.skipped ? `手表上已有《${name}》` : `已发送《${name}》到手表`)
+    return true
+  } catch (e: any) {
+    const reason = reasonOf(e)
+    interrupted = { localFile: file, id, name, singer, reason, at: Date.now() }
+    emitInterrupted()
+    toast(`《${name}》发送未完成：${reason}，可在设备页点「重新传输」续传`)
+    return false
+  } finally {
+    sendingIds.delete(id)
+  }
+}
+
+/** 从本地选文件并逐个发送（多选会排队） */
+export const sendLocalAudioFilesToWatch = async(files: LocalAudioFile[]) => {
+  if (files.length === 0) return
+  let ok = 0
+  for (const file of files) {
+    // 逐首串行：手表端同一时间只处理一路同步
+    // eslint-disable-next-line no-await-in-loop
+    if (await runLocalSend(file, files.length > 1)) ok++
+  }
+  if (files.length > 1) toast(`本地音乐：成功 ${ok}/${files.length}，失败的可在设备页续传`)
+}
+
 /** 续传上一次中断的那首：重取地址（旧链接可能已过期），id 不变 → 手机缓存 Range + 手表 seq 双端续传 */
 export const resumeInterruptedSend = async() => {
   const task = interrupted
   if (!task) return
-  await runSend(task.musicInfo, true)
+  if (task.localFile) await runLocalSend(task.localFile, true)
+  else if (task.musicInfo) await runSend(task.musicInfo, true)
 }
