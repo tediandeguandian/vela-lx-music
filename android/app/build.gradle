@@ -176,8 +176,9 @@ android {
             // universalApk 已关闭，这里只会拿到按架构拆分的输出
             output.versionCodeOverride =
                     defaultConfig.versionCode * 1000 + versionCodes.get(abi)
+            // 2026-12-19 起只构建 arm64-v8a，文件名不再带 ABI 后缀（如 lx-music-mobile-v1.0.0-beta.3.apk）
             output.outputFileName =
-                    "${applicationName}-v${defaultConfig.versionName}-${abi}.apk"
+                    "${applicationName}-v${defaultConfig.versionName}.apk"
 
         }
     }
