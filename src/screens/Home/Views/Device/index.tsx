@@ -426,8 +426,7 @@ export default () => {
 
       <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
         <View style={styles.statusRow}>
-          <View style={{ ...styles.dot, backgroundColor: keepAlive.enabled ? theme['c-primary'] : theme['c-font-label'] }} />
-          <Text style={{ ...styles.statusText, color: theme['c-font'] }} size={14}>后台保活</Text>
+          <Text style={{ ...styles.statusText, color: theme['c-font'] }} size={15}>后台保活</Text>
           <View style={styles.switchWrap}>
             <Switch
               value={keepAlive.enabled}
@@ -438,25 +437,18 @@ export default () => {
             />
           </View>
         </View>
-        <Text style={styles.hint} size={12} color={theme['c-font-label']}>
-          开关：{keepAlive.enabled ? '已开启（不连手表也常驻）' : '已关闭（仅传输时临时挂前台服务）'}
-        </Text>
         <Text style={styles.hint} size={12} color={keepAlive.enabled && !keepAlive.service ? '#ffb020' : theme['c-font-label']}>
-          前台服务：{keepAlive.service ? '运行中' : '未运行'}
-          {keepAlive.enabled && !keepAlive.service ? '，把开关关再打开可重新拉起' : ''}
-        </Text>
-        <Text style={styles.hint} size={12} color={theme['c-font-label']}>
-          电池优化：{keepAlive.ignoringBattery ? '已放行' : '未放行'}
+          {!keepAlive.enabled
+            ? '已关闭，只在实际传输时临时保活'
+            : keepAlive.service
+              ? '后台常驻运行中'
+              : '前台服务未在跑，把开关关再打开即可重新拉起'}
         </Text>
         {keepAlive.ignoringBattery
-          ? <Text style={styles.hint} size={12} color={theme['c-font-label']}>
-              HyperOS 还需到「应用设置 - 省电策略」选「无限制」并允许自启动
-            </Text>
-          : <View style={styles.btnRow}>
-              <TouchableOpacity style={{ ...styles.btn, backgroundColor: theme['c-border-background'] }} onPress={() => { void handleAllowBackground() }}>
-                <Text size={13} color={theme['c-font']}>允许后台运行</Text>
-              </TouchableOpacity>
-            </View>}
+          ? null
+          : <TouchableOpacity style={styles.linkRow} onPress={() => { void handleAllowBackground() }}>
+              <Text size={12} color={theme['c-primary-font']}>电池优化未放行，点此允许后台运行</Text>
+            </TouchableOpacity>}
       </View>
 
       {progress
@@ -728,6 +720,10 @@ const styles = createStyle({
   hint: {
     marginTop: 6,
     lineHeight: 17,
+  },
+  linkRow: {
+    marginTop: 6,
+    paddingVertical: 2,
   },
   error: {
     marginTop: 6,
