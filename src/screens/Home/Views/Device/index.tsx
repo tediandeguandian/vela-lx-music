@@ -32,8 +32,9 @@ const emptyKeepAlive: WatchKeepAliveInfo = { service: false, ignoringBattery: fa
 const formatSize = (bytes?: number) => {
   const n = bytes ?? 0
   if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} MB`
-  return `${(n / 1024 / 1024).toFixed(2)} GB`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
 const errMsg = (e: unknown, fallback: string) => {
@@ -421,7 +422,7 @@ export default () => {
           </View>
         : songs.length === 0 && !songsLoading
           ? <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
-              <Text style={styles.empty} size={13} color={theme['c-font-label']}>手表上还没有歌曲。在 LX音乐 里打开歌曲菜单，点「发送到手表」</Text>
+              <Text style={styles.empty} size={13} color={theme['c-font-label']}>暂无歌曲。在「LX Music 伴侣」里打开歌曲菜单，点「发送到手表」</Text>
             </View>
           : songs.map(item => (
               <View key={item.id} style={{ ...styles.songRow, backgroundColor: theme['c-primary-background'] }}>
