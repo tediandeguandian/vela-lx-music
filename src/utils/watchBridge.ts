@@ -47,7 +47,7 @@ interface WatchBridgeNative {
   sendSong: (opts: { url: string, name: string, singer: string, id?: string, ext?: string }) => Promise<string>
   getKeepAliveInfo: () => Promise<{ service: boolean, ignoringBattery: boolean, enabled: boolean }>
   setKeepAlive: (enabled: boolean) => Promise<boolean>
-  getStorage: () => Promise<string>
+  getWatchStorage: () => Promise<string>
   requestIgnoreBatteryOptimizations: () => Promise<boolean>
 }
 
@@ -148,7 +148,7 @@ export const setWatchKeepAlive = async(enabled: boolean): Promise<boolean> => {
 /** 手表存储空间，手表读 @system.device 后回包 */
 export const getWatchStorage = async(): Promise<WatchStorage> => {
   if (!native) throw new Error('当前安装包未内置手表桥接模块')
-  const raw = await native.getStorage()
+  const raw = await native.getWatchStorage()
   return parseJson<WatchStorage>(raw, { total: 0, free: 0, used: 0 })
 }
 
