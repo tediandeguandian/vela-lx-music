@@ -254,17 +254,17 @@ export default () => {
 
   return (
     <ScrollView style={{ ...styles.container, backgroundColor: theme['c-content-background'] }} contentContainerStyle={styles.content}>
-      {/* 左侧：手表示意 + 存储空间；右侧：连接状态与操作 */}
-      <View style={styles.heroRow}>
-        <View style={styles.heroLeft}>
-          <View style={{ ...styles.artCard, backgroundColor: theme['c-primary-background'] }}>
+      {/* 顶部 Hero：左侧机型外观 + 手表种类，右侧连接状态与操作；同一张卡，避免两栏高度不齐 */}
+      <View style={{ ...styles.card, ...styles.heroCard, backgroundColor: theme['c-primary-background'] }}>
+        <View style={styles.heroRow}>
+          <View style={styles.heroLeft}>
             {watchArt
               ? <Image source={watchArt.src} style={styles.artImg} resizeMode="contain" />
               : <WatchFallback theme={theme} connected={status.connected} songCount={songs.length} />}
-            <Text size={13} color={theme['c-font']} style={styles.artName} numberOfLines={1}>{watchType}</Text>
+            <Text size={12} color={theme['c-font']} style={styles.artName} numberOfLines={1}>{watchType}</Text>
             <View style={{
               ...styles.artChip,
-              backgroundColor: status.connected ? 'rgba(87, 214, 141, 0.16)' : theme['c-border-background'],
+              backgroundColor: status.connected ? 'rgba(87, 214, 141, 0.18)' : theme['c-border-background'],
             }}>
               <Text size={10} color={status.connected ? theme['c-primary-font'] : theme['c-font-label']} numberOfLines={1}>
                 {status.connected ? '已连接' : '未连接'}
@@ -272,65 +272,69 @@ export default () => {
             </View>
           </View>
 
-          <View style={{ ...styles.storageCard, backgroundColor: theme['c-primary-background'] }}>
-            <Text size={11} color={theme['c-font-label']} numberOfLines={1}>手表存储</Text>
-            <Text size={15} color={theme['c-font']} style={styles.storageValue} numberOfLines={1}>
-              {formatSize(usedBytes)}
+          <View style={styles.heroRight}>
+            <View style={styles.statusRow}>
+              <View style={{ ...styles.dot, backgroundColor: status.connected ? theme['c-primary'] : theme['c-font-label'] }} />
+              <Text style={{ ...styles.statusText, color: stateColor }} size={17}>{stateLabel}</Text>
+            </View>
+            <Text style={styles.hint} size={11} color={theme['c-font-label']}>
+              {status.connected
+                ? '可查看、删除手表本地的歌曲'
+                : '先在小米运动健康连接手表，再点下方按钮'}
             </Text>
-            <View style={{ ...styles.storageTrack, backgroundColor: theme['c-border-background'] }}>
+            {error
+              ? <Text style={styles.error} size={11} color="#ff6b6b">{error}</Text>
+              : null}
+            {bridgeMissing
+              ? <Text style={styles.error} size={11} color="#ff6b6b">当前安装包没有手表桥接模块（WatchBridge）</Text>
+              : null}
+            {!bridgeMissing && !status.sdk && busy === ''
+              ? <Text style={styles.error} size={11} color="#ffb020">安装包未检测到小米穿戴 SDK</Text>
+              : null}
+
+            <View style={styles.btnCol}>
+              <TouchableOpacity
+                style={{ ...styles.btn, ...styles.btnPrimary, backgroundColor: theme['c-primary'], opacity: busy === 'connect' ? 0.6 : 1 }}
+                disabled={busy === 'connect'}
+                onPress={() => { void handleConnect() }}
+              >
+                <Text size={12} color="#ffffff">{status.connected ? '重新连接' : (busy === 'connect' ? '连接中…' : '连接手表')}</Text>
+              </TouchableOpacity>
+              {status.connected
+                ? <View style={styles.btnRowSmall}>
+                    <TouchableOpacity style={{ ...styles.btnSmall, backgroundColor: theme['c-border-background'] }} onPress={() => { void handlePing() }}>
+                      <Text size={11} color={theme['c-font']}>测试</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={{ ...styles.btnSmall, backgroundColor: theme['c-border-background'] }} onPress={() => { void handleDisconnect() }}>
+                      <Text size={11} color={theme['c-font']}>断开</Text>
+                    </TouchableOpacity>
+                  </View>
+                : null}
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {/* 手表存储：一行数字 + 占用条，未上报容量时显示破折号 */}
+      <View style={{ ...styles.card, ...styles.storageCard, backgroundColor: theme['c-primary-background'] }}>
+        <View style={styles.storageHead}>
+          <Text size={12} color={theme['c-font-label']} numberOfLines={1}>手表存储</Text>
+          <Text size={14} color={theme['c-font']} style={styles.storageValue} numberOfLines={1}>
+            {storage && (totalBytes > 0 || usedBytes > 0) ? formatSize(usedBytes) : (songsTotal > 0 ? formatSize(songsTotal) : '—')}
+          </Text>
+        </View>
+        {totalBytes > 0
+          ? <View style={{ ...styles.storageTrack, backgroundColor: theme['c-border-background'] }}>
               <View style={{ ...styles.storageFill, width: `${storagePct}%`, backgroundColor: theme['c-primary'] }} />
             </View>
-            <Text size={9} color={theme['c-font-label']} style={styles.storageSub} numberOfLines={2}>
-              {totalBytes > 0
-                ? `总 ${formatSize(totalBytes)}\n可用 ${formatSize(storage?.free ?? 0)}`
-                : `${songs.length} 首本地歌曲\n（手表未上报容量）`}
-            </Text>
-          </View>
-        </View>
-
-        <View style={{ ...styles.card, ...styles.statusCard, backgroundColor: theme['c-primary-background'] }}>
-          <View style={styles.statusRow}>
-            <View style={{ ...styles.dot, backgroundColor: status.connected ? theme['c-primary'] : theme['c-font-label'] }} />
-            <Text style={{ ...styles.statusText, color: stateColor }} size={16}>{stateLabel}</Text>
-          </View>
-          {status.connected && status.name
-            ? <Text style={styles.deviceName} size={11} color={theme['c-font-label']} numberOfLines={1}>{status.name}</Text>
-            : null}
-          <Text style={styles.hint} size={11} color={theme['c-font-label']}>
-            {status.connected
-              ? '可查看、删除手表本地的歌曲'
-              : '先在小米运动健康连接手表，再点下方按钮'}
-          </Text>
-          {error
-            ? <Text style={styles.error} size={11} color="#ff6b6b">{error}</Text>
-            : null}
-          {bridgeMissing
-            ? <Text style={styles.error} size={11} color="#ff6b6b">当前安装包没有手表桥接模块（WatchBridge）</Text>
-            : null}
-          {!bridgeMissing && !status.sdk && busy === ''
-            ? <Text style={styles.error} size={11} color="#ffb020">安装包未检测到小米穿戴 SDK</Text>
-            : null}
-
-          <View style={styles.btnCol}>
-            <TouchableOpacity
-              style={{ ...styles.btn, ...styles.btnPrimary, backgroundColor: theme['c-primary'], opacity: busy === 'connect' ? 0.6 : 1 }}
-              disabled={busy === 'connect'}
-              onPress={() => { void handleConnect() }}
-            >
-              <Text size={12} color="#ffffff">{status.connected ? '重新连接' : (busy === 'connect' ? '连接中…' : '连接手表')}</Text>
-            </TouchableOpacity>
-            {status.connected
-              ? <View style={styles.btnRowSmall}>
-                  <TouchableOpacity style={{ ...styles.btnSmall, backgroundColor: theme['c-border-background'] }} onPress={() => { void handlePing() }}>
-                    <Text size={11} color={theme['c-font']}>测试</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={{ ...styles.btnSmall, backgroundColor: theme['c-border-background'] }} onPress={() => { void handleDisconnect() }}>
-                    <Text size={11} color={theme['c-font']}>断开</Text>
-                  </TouchableOpacity>
-                </View>
-              : null}
-          </View>
-        </View>
+          : null}
+        <Text size={11} color={theme['c-font-label']} style={styles.storageSub} numberOfLines={1}>
+          {totalBytes > 0
+            ? `总 ${formatSize(totalBytes)} · 可用 ${formatSize(storage?.free ?? 0)}`
+            : status.connected
+              ? `${songs.length} 首本地歌曲 · 手表未上报容量`
+              : '连接手表后显示'}
+        </Text>
       </View>
 
       <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
@@ -455,21 +459,21 @@ const styles = createStyle({
     paddingVertical: 12,
     marginBottom: 10,
   },
+  heroCard: {
+    paddingBottom: 14,
+  },
   heroRow: {
     flexDirection: 'row',
+    alignItems: 'stretch',
   },
   heroLeft: {
-    width: 122,
-    marginRight: 10,
+    width: 104,
+    marginRight: 12,
+    alignItems: 'center',
   },
   heroRight: {
     flex: 1,
-  },
-  artCard: {
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-    marginBottom: 10,
+    justifyContent: 'space-between',
   },
   art: {
     alignItems: 'center',
@@ -516,11 +520,11 @@ const styles = createStyle({
     marginTop: 2,
   },
   artImg: {
-    width: 92,
-    height: 148,
+    width: 84,
+    height: 132,
   },
   artName: {
-    marginTop: 8,
+    marginTop: 6,
     fontWeight: '700',
   },
   artChip: {
@@ -529,23 +533,21 @@ const styles = createStyle({
     paddingVertical: 2,
     borderRadius: 10,
   },
-  statusCard: {
-    flex: 1,
-    marginBottom: 0,
-  },
   storageCard: {
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
+    paddingVertical: 11,
+  },
+  storageHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
   },
   storageValue: {
     fontWeight: '700',
-    marginTop: 2,
   },
   storageTrack: {
     height: 4,
     borderRadius: 2,
-    marginTop: 6,
+    marginTop: 7,
     overflow: 'hidden',
   },
   storageFill: {
@@ -553,8 +555,7 @@ const styles = createStyle({
     borderRadius: 2,
   },
   storageSub: {
-    marginTop: 5,
-    lineHeight: 13,
+    marginTop: 6,
   },
   statusRow: {
     flexDirection: 'row',
@@ -572,9 +573,6 @@ const styles = createStyle({
   },
   statusText: {
     fontWeight: '700',
-  },
-  deviceName: {
-    marginTop: 4,
   },
   hint: {
     marginTop: 6,
