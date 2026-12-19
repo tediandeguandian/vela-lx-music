@@ -69,7 +69,8 @@ const Footer = ({ componentId }: { componentId: string }) => {
   const theme = useTheme()
   const isAgreePact = useSettingValue('common.isAgreePact')
   // const checkUpdate = useDispatch('common', 'checkUpdate')
-  const [time, setTime] = useState(20)
+  // 首次启动的许可协议：接受按钮倒计时 3 秒（原生默认为 20 秒）
+  const [time, setTime] = useState(3)
 
   const handleRejct = () => {
     exitApp()
