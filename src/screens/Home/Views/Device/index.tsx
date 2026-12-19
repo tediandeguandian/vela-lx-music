@@ -533,6 +533,9 @@ export default () => {
         <TouchableOpacity
           style={{
             ...styles.btn,
+            ...styles.btnPrimary,
+            marginTop: 10,
+            paddingVertical: 9,
             backgroundColor: status.connected ? theme['c-primary'] : theme['c-border-background'],
             opacity: localBusy ? 0.6 : 1,
           }}
