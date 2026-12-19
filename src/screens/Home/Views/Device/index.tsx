@@ -29,6 +29,22 @@ import { matchWatchArt, DEFAULT_WATCH_ART } from './watchArt'
 const emptyStatus: WatchStatus = { sdk: false, host: false, connected: false, name: '', nodeId: '' }
 const emptyKeepAlive: WatchKeepAliveInfo = { service: false, ignoringBattery: false, enabled: false }
 
+/**
+ * 页面级缓存：设备页切走再切回会整个重挂载，数据都放在模块作用域里，
+ * 重新进入时可以直接画出上次的内容（先渲染缓存，再后台刷新），不再白屏等手表回包。
+ */
+const cache = {
+  status: emptyStatus,
+  songs: [] as WatchSong[],
+  storage: null as WatchStorage | null,
+  keepAlive: emptyKeepAlive,
+  songsAt: 0,
+  storageAt: 0,
+}
+/** 曲库和容量的刷新节流：短时间内重复切页不再真的去问手表 */
+const SONGS_TTL = 8000
+const STORAGE_TTL = 30000
+
 const formatSize = (bytes?: number) => {
   const n = bytes ?? 0
   if (n < 1024) return `${n} B`
@@ -54,28 +70,33 @@ const phaseText = (p: WatchSendProgress) => {
 
 export default () => {
   const theme = useTheme()
-  const [status, setStatus] = useState<WatchStatus>(emptyStatus)
+  const [status, setStatus] = useState<WatchStatus>(() => cache.status)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
-  const [songs, setSongs] = useState<WatchSong[]>([])
+  const [songs, setSongs] = useState<WatchSong[]>(() => cache.songs)
   const [songsLoading, setSongsLoading] = useState(false)
   const [progress, setProgress] = useState<WatchSendProgress | null>(null)
-  const [keepAlive, setKeepAlive] = useState<WatchKeepAliveInfo>(emptyKeepAlive)
+  const [keepAlive, setKeepAlive] = useState<WatchKeepAliveInfo>(() => cache.keepAlive)
   const [keepAliveBusy, setKeepAliveBusy] = useState(false)
-  const [storage, setStorage] = useState<WatchStorage | null>(null)
-  const connectedRef = useRef(false)
+  const [storage, setStorage] = useState<WatchStorage | null>(() => cache.storage)
+  const connectedRef = useRef(cache.status.connected)
+  const songsBusyRef = useRef(false)
   const clearTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const loadSongs = useCallback(async() => {
-    if (!connectedRef.current) return
+    if (!connectedRef.current || songsBusyRef.current) return
+    songsBusyRef.current = true
     setSongsLoading(true)
     try {
       const list = await listWatchSongs()
       setSongs(list)
+      cache.songs = list
+      cache.songsAt = Date.now()
       setError('')
     } catch (e: unknown) {
       setError(errMsg(e, '读取手表歌曲列表失败'))
     } finally {
+      songsBusyRef.current = false
       setSongsLoading(false)
     }
   }, [])
@@ -83,29 +104,50 @@ export default () => {
   const refreshStorage = useCallback(async() => {
     if (!connectedRef.current) return
     try {
-      setStorage(await getWatchStorage())
+      const st = await getWatchStorage()
+      cache.storage = st
+      cache.storageAt = Date.now()
+      setStorage(st)
     } catch {
       // 老固件不支持就保持上一次的数值，不弹错
     }
   }, [])
 
   const refreshKeepAlive = useCallback(async() => {
-    setKeepAlive(await getWatchKeepAliveInfo())
+    try {
+      const info = await getWatchKeepAliveInfo()
+      cache.keepAlive = info
+      setKeepAlive(info)
+    } catch {
+      // 读不到就保留上一次的值，不要因为一次失败把开关画成“关闭”
+    }
   }, [])
 
   const refreshStatus = useCallback(async(loadList = true) => {
     const st = await getWatchStatus()
     connectedRef.current = st.connected
+    cache.status = st
     setStatus(st)
     void refreshKeepAlive()
     if (st.connected) {
-      if (loadList) void loadSongs()
-      void refreshStorage()
+      const now = Date.now()
+      // 缓存在有效期内就直接用，避免每次切回来都串行等两个手表回包
+      if (loadList && now - cache.songsAt > SONGS_TTL) void loadSongs()
+      if (now - cache.storageAt > STORAGE_TTL) void refreshStorage()
     } else {
       setSongs([])
       setStorage(null)
+      cache.songs = []
+      cache.storage = null
+      cache.songsAt = 0
+      cache.storageAt = 0
     }
   }, [loadSongs, refreshKeepAlive, refreshStorage])
+
+  // 状态变化统一回写缓存，删除/断连等路径不用各自维护
+  useEffect(() => { cache.status = status }, [status])
+  useEffect(() => { cache.songs = songs }, [songs])
+  useEffect(() => { cache.storage = storage }, [storage])
 
   useEffect(() => {
     void refreshStatus()
@@ -117,6 +159,7 @@ export default () => {
         setStatus(prev => ({ ...prev, connected: false }))
         setSongs([])
         setStorage(null)
+        void refreshKeepAlive()
         if (evt.message) setError(evt.message)
       }
     })
@@ -176,7 +219,9 @@ export default () => {
     setKeepAliveBusy(true)
     try {
       const on = await setWatchKeepAlive(next)
+      cache.keepAlive = { ...cache.keepAlive, enabled: on }
       setKeepAlive(prev => ({ ...prev, enabled: on }))
+      // 服务拉起/停止有一点延迟，稍后把真实状态（含前台服务）再读回来
       setTimeout(() => { void refreshKeepAlive() }, 400)
     } catch (e: unknown) {
       toast(errMsg(e, '切换后台保活失败'))
@@ -326,9 +371,11 @@ export default () => {
           </View>
         </View>
         <Text style={styles.hint} size={12} color={theme['c-font-label']}>
-          {keepAlive.enabled
-            ? `常驻通知 + 唤醒锁已开启${keepAlive.service ? '（运行中）' : ''}，不连手表也会在后台等着，随时可以推送歌曲。`
-            : '关闭时只在传输期间临时挂前台服务；打开后退出 App 也能保持连接。'}
+          开关：{keepAlive.enabled ? '已开启（不连手表也常驻）' : '已关闭（仅传输时临时挂前台服务）'}
+        </Text>
+        <Text style={styles.hint} size={12} color={keepAlive.enabled && !keepAlive.service ? '#ffb020' : theme['c-font-label']}>
+          前台服务：{keepAlive.service ? '运行中' : '未运行'}
+          {keepAlive.enabled && !keepAlive.service ? '，把开关关再打开可重新拉起' : ''}
         </Text>
         <Text style={styles.hint} size={12} color={theme['c-font-label']}>
           电池优化：{keepAlive.ignoringBattery ? '已放行' : '未放行'}

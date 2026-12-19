@@ -118,6 +118,8 @@ export interface WatchKeepAliveInfo {
   ignoringBattery: boolean
   /** 后台保活开关（打开后不连手表也常驻） */
   enabled: boolean
+  /** 原生侧当前是否连着手表（仅参考，开关本身与连接无关） */
+  connected?: boolean
 }
 
 /** 手表存储空间（字节）；total/free 为 0 表示固件没上报 */

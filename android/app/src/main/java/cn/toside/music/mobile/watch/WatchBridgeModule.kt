@@ -357,26 +357,33 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun getStatus(promise: Promise) {
-        run(promise) {
+        // 本地状态直读：不排进 worker，避免被手表往返（list/info）堵在前面
+        try {
             val m = Arguments.createMap()
             m.putBoolean("sdk", WearSdk.isSdkPresent())
             m.putBoolean("host", WearSdk.isHostInstalled(reactContext))
             m.putBoolean("connected", connected && nodeId != null)
             m.putString("name", nodeName ?: "")
             m.putString("nodeId", nodeId ?: "")
-            m
+            promise.resolve(m)
+        } catch (e: Throwable) {
+            reject(promise, e)
         }
     }
 
     /** 后台保活状态：前台服务是否在跑、是否已加入电池优化白名单 */
     @ReactMethod
     fun getKeepAliveInfo(promise: Promise) {
-        run(promise) {
+        // 同上：只读 SharedPreferences 和服务状态，必须随时能立刻回，不受连接状态与手表往返影响
+        try {
             val m = Arguments.createMap()
             m.putBoolean("service", WatchKeepAliveService.isRunning())
             m.putBoolean("ignoringBattery", isIgnoringBatteryOptimizations())
             m.putBoolean("enabled", keepAliveEnabled)
-            m
+            m.putBoolean("connected", connected)
+            promise.resolve(m)
+        } catch (e: Throwable) {
+            reject(promise, e)
         }
     }
 
