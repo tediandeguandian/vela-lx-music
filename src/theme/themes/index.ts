@@ -8,11 +8,11 @@ import { privateStorageDirectoryPath } from '@/utils/fs'
 import { type ImageSourcePropType } from 'react-native'
 
 export const BG_IMAGES = {
-  'china_ink.jpg': require('./images/china_ink.jpg') as ImageSourcePropType,
-  'jqbg.jpg': require('./images/jqbg.jpg') as ImageSourcePropType,
-  'landingMoon.png': require('./images/landingMoon2.png') as ImageSourcePropType,
-  'myzcbg.jpg': require('./images/myzcbg.jpg') as ImageSourcePropType,
-  'xnkl.png': require('./images/xnkl.png') as ImageSourcePropType,
+  'china_ink.jpg': require('./images/china_ink.webp') as ImageSourcePropType,
+  'jqbg.jpg': require('./images/jqbg.webp') as ImageSourcePropType,
+  'landingMoon.png': require('./images/landingMoon2.webp') as ImageSourcePropType,
+  'myzcbg.jpg': require('./images/myzcbg.webp') as ImageSourcePropType,
+  'xnkl.png': require('./images/xnkl.webp') as ImageSourcePropType,
 } as const
 
 

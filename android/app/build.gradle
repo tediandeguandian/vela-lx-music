@@ -115,6 +115,8 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode verCode
         versionName verName
+        // 只保留界面支持的语言，裁掉 AndroidX 等库里的其他语言资源
+        resourceConfigurations += ["zh", "en"]
     }
 
     splits {
