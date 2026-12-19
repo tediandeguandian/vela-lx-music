@@ -8,6 +8,7 @@ import dataInit from './dataInit'
 import initSync from './sync'
 import initCommonState from './common'
 import { initDeeplink } from './deeplink'
+import { startWatchAutoConnect } from '@/core/watchAutoConnect'
 import { setApiSource } from '@/core/apiSource'
 import commonActions from '@/store/common/action'
 import settingState from '@/store/setting/state'
@@ -23,6 +24,8 @@ const handlePushedHomeScreen = async() => {
       isFirstPush = false
       void checkUpdate()
       void initDeeplink()
+      // 同意协议后再自动连接手表，避免首次启动就弹权限
+      startWatchAutoConnect()
     }
   } else {
     if (isFirstPush) isFirstPush = false
@@ -62,6 +65,8 @@ export default async() => {
 
   void initSync(setting)
   bootLog('Sync inited.')
+
+  if (setting['common.isAgreePact']) startWatchAutoConnect()
 
   // syncSetting()
 

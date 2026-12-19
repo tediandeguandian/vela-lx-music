@@ -25,6 +25,7 @@ import {
   type WatchStorage,
 } from '@/utils/watchBridge'
 import { matchWatchArt, DEFAULT_WATCH_ART } from './watchArt'
+import { autoConnectWatch, resumeWatchAutoConnect, suppressWatchAutoConnect } from '@/core/watchAutoConnect'
 import {
   addInterruptedSendListener,
   dismissInterruptedSend,
@@ -161,6 +162,10 @@ export default () => {
 
   useEffect(() => {
     void refreshStatus()
+    // 进入设备页还没连上：自动尝试连一次，用户不用再点“连接手表”
+    void autoConnectWatch().then(ok => {
+      if (ok) void refreshStatus()
+    })
     const connSub = addWatchConnectionListener((evt) => {
       if (evt.state === 'connected') {
         void refreshStatus()
@@ -198,6 +203,7 @@ export default () => {
 
   const handleConnect = useCallback(async() => {
     if (busy) return
+    resumeWatchAutoConnect()
     setBusy('connect')
     setError('')
     try {
@@ -212,6 +218,8 @@ export default () => {
   }, [busy, refreshStatus])
 
   const handleDisconnect = useCallback(async() => {
+    // 手动断开：本次运行不要再自动连回来
+    suppressWatchAutoConnect()
     try {
       await disconnectWatch()
     } catch {}
