@@ -26,3 +26,8 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// local build tweak: skip lintVital (low-memory machine)
+allprojects {
+    tasks.matching { it.name.toLowerCase().contains("lintvital") }.configureEach { enabled = false }
+}

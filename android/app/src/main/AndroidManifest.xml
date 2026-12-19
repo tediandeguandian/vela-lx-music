@@ -10,9 +10,19 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 手表连接/传输期间的前台服务保活 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <queries>
+        <package android:name="com.xiaomi.wearable" />
+        <package android:name="com.mi.health" />
+    </queries>
 
     <application
-      android:name=".MainApplication"
+      android:name="cn.toside.music.mobile.MainApplication"
       android:label="@string/app_name"
       android:networkSecurityConfig="@xml/network_security_config"
       android:requestLegacyExternalStorage="true"
@@ -22,7 +32,7 @@
       android:theme="@style/AppTheme"
       tools:targetApi="n">
       <activity
-        android:name=".MainActivity"
+        android:name="cn.toside.music.mobile.MainActivity"
         android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
         android:launchMode="singleTask"
         android:windowSoftInputMode="adjustResize"
@@ -90,6 +100,12 @@
           <data android:pathSuffix=".lxmc" tools:targetApi="s" />
         </intent-filter>
       </activity>
+
+      <!-- 手表连接/传输期间的前台服务：常驻通知 + 唤醒锁，避免后台被冻结 -->
+      <service
+        android:name="cn.toside.music.mobile.watch.WatchKeepAliveService"
+        android:exported="false"
+        android:foregroundServiceType="dataSync" />
 
       <!-- Define a FileProvider for API24+ -->
       <!-- note this is the authority name used by other modules like rn-fetch-blob, easy to have conflicts -->

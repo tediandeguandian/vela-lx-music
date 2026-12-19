@@ -3,6 +3,7 @@ import { useI18n } from '@/lang'
 import Menu, { type Menus, type MenuType, type Position } from '@/components/common/Menu'
 import { hasDislike } from '@/core/dislikeList'
 import { exportMusic } from '@/core/download'
+import { sendMusicToWatch } from '@/core/watchSend'
 import { existsFile } from '@/utils/fs'
 import { hasMusicUrlByMusic } from '@/utils/data'
 
@@ -73,6 +74,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       { action: 'play', label: t('play') },
       { action: 'playLater', label: t('play_later') },
       { action: 'download', disabled: isLocal, label: t('download') },
+      { action: 'sendWatch', disabled: isLocal, label: t('send_to_watch') },
       { action: 'add', label: t('add_to') },
       { action: 'move', label: t('move_to') },
       { action: 'changePosition', label: t('change_position') },
@@ -116,6 +118,9 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
         break
       case 'download':
         void exportMusic({ musicInfo: selectInfo.musicInfo })
+        break
+      case 'sendWatch':
+        void sendMusicToWatch({ musicInfo: selectInfo.musicInfo })
         break
       case 'add':
         props.onAdd(selectInfo)

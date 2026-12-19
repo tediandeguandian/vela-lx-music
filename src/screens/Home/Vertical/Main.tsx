@@ -178,7 +178,7 @@ const SettingPage = () => {
   return visible ? component : null
 }
 
-const viewMap = {
+const viewMap: Partial<Record<CommonState['navActiveId'], number>> = {
   nav_search: 0,
   nav_songlist: 1,
   nav_top: 2,
@@ -195,7 +195,7 @@ const indexMap = [
 
 const Main = () => {
   const pagerViewRef = useRef<ComponentRef<typeof PagerView>>(null)
-  let activeIndexRef = useRef(viewMap[commonState.navActiveId])
+  const activeIndexRef = useRef<number>(viewMap[commonState.navActiveId] ?? 0)
   // const isScrollingRef = useRef(false)
   // const scrollPositionRef = useRef(-1)
 
@@ -216,6 +216,8 @@ const Main = () => {
 
   const onPageSelected = useCallback(({ nativeEvent }: PagerViewOnPageSelectedEvent) => {
     // console.log(nativeEvent)
+    // PagerView 在挂载或重新布局时会补发一次 onPageSelected，此时若停留在「设备」页则忽略，避免被改写回搜索页
+    if (commonState.navActiveId === 'nav_device') return
     activeIndexRef.current = nativeEvent.position
     if (activeIndexRef.current != viewMap[commonState.navActiveId]) {
       setNavActiveId(indexMap[activeIndexRef.current])
@@ -246,6 +248,7 @@ const Main = () => {
   useEffect(() => {
     const handleUpdate = (id: CommonState['navActiveId']) => {
       const index = viewMap[id]
+      if (index == null) return
       if (activeIndexRef.current == index) return
       activeIndexRef.current = index
       pagerViewRef.current?.setPageWithoutAnimation(index)
