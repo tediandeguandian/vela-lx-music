@@ -808,10 +808,23 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    /**
+     * 主动把手表端应用拉到前台（入口页）。
+     * 手表端是单页应用，拉起即停在首页（有传输时就是同步界面 + 常亮），
+     * 避免传输时手表端被系统当后台挂起、或停在表盘不处理消息。失败静默，不阻塞传输。
+     */
+    private fun wakeWatchApp(id: String) {
+        try {
+            WearSdk.launchWearApp(reactContext, id, "/pages/home")
+        } catch (_: Throwable) {
+        }
+    }
+
     @ReactMethod
     fun sendSong(opts: ReadableMap, promise: Promise) {
         run(promise) {
-            requireConnected()
+            val watchId = requireConnected()
+            wakeWatchApp(watchId)
             val localPath = if (opts.hasKey("localPath")) opts.getString("localPath") else null
             val url = if (localPath == null) opts.getString("url") else null
             if (localPath == null && url == null) throw WearSdkException("bad_args", "缺少音频地址")

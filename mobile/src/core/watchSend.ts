@@ -71,6 +71,8 @@ const reasonOf = (e: any) => {
     case 'canceled': return '已取消这次同步'
     case 'download_incomplete': return '音频没下载完'
     case 'too_large': return '文件超过 32 MB，手表端不支持'
+    case 'no_space': return '手表剩余空间不足，先删几首歌再试'
+    case 'busy': return '手表正在接收另一首歌，请稍后再试'
     case 'signature_mismatch': return '签名校验失败：手机与手表签名不一致'
     default: return msg || '未知错误'
   }

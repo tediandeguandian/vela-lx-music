@@ -58,6 +58,19 @@ function notify(evt, force) {
   }
 }
 
+/**
+ * 每 10 块主动触发一次全局 GC（Vela 提供 global.runGC）。
+ * 不等系统 GC 自己收，把碎片和浮动垃圾压平；频率对齐参考实现的经验值（10 块一次），
+ * 太频繁反而会把 JS 线程卡住。Node 测试环境没有 runGC，直接跳过。
+ */
+function scheduleGC() {
+  try {
+    if (root && typeof root.runGC === 'function') {
+      setTimeout(() => { try { root.runGC() } catch (e) {} }, 0)
+    }
+  } catch (e) {}
+}
+
 function send(obj) {
   const S = getStore()
   if (!S.connect) return false
@@ -104,6 +117,14 @@ function concatPending(cur) {
   return out
 }
 
+function settleFlushCbs(cur, ok) {
+  const list = cur.flushCbs.slice()
+  cur.flushCbs.length = 0
+  for (let i = 0; i < list.length; i++) {
+    try { list[i](ok) } catch (e) {}
+  }
+}
+
 function flushPending(cur, cb) {
   const S = getStore()
   if (cur.flushing) {
@@ -114,6 +135,7 @@ function flushPending(cur, cb) {
     if (cb) cb(true)
     return
   }
+  if (cb) cur.flushCbs.push(cb)
   const bytes = concatPending(cur)
   cur.pending = []
   cur.pendingBytes = 0
@@ -125,33 +147,32 @@ function flushPending(cur, cb) {
       // 任务已被取消/被新任务顶掉，但在途的那次 append 可能刚把文件重新建出来：
       // 再删一次，避免留下看不见也删不掉的孤儿文件。
       fs.deleteFile(target, () => {})
-      const list = cur.flushCbs.slice()
-      cur.flushCbs.length = 0
-      if (cb) list.push(cb)
-      for (let i = 0; i < list.length; i++) {
-        try { list[i](false) } catch (e) {}
-      }
+      settleFlushCbs(cur, false)
       return
     }
     if (!ok) {
       S.lastError = 'write_failed'
       replyErr(cur.id, 'write_failed', cur.seq > 0 ? cur.seq - 1 : 0)
       if (S.current === cur) S.current = null
-    } else if (cur.pendingBytes >= P.FLUSH_BYTES) {
-      // 还有积压：继续一次写掉
+      settleFlushCbs(cur, false)
+      return
+    }
+    // 还有积压（或者有人在等「全部写空」，比如 end 校验）：继续写，写空了再回调
+    if (cur.pendingBytes >= P.FLUSH_BYTES || (cur.pendingBytes > 0 && cur.flushCbs.length > 0)) {
       flushPending(cur)
+      return
     }
-    const list = cur.flushCbs.slice()
-    cur.flushCbs.length = 0
-    if (cb) list.push(cb)
-    for (let i = 0; i < list.length; i++) {
-      try { list[i](ok) } catch (e) {}
+    if (cur.ackDeferred) {
+      // 背压释放：之前因为内存缓冲超限压住的累计 ack，写完补发，手机端滑窗继续推进
+      cur.ackDeferred = false
+      reply('ack', { id: cur.id, seq: cur.seq - 1 })
     }
+    settleFlushCbs(cur, true)
   })
 }
 
 function newBufferState() {
-  return { pending: [], pendingBytes: 0, flushing: false, flushCbs: [] }
+  return { pending: [], pendingBytes: 0, flushing: false, flushCbs: [], ackDeferred: false }
 }
 
 function persistLibrary(cb) {
@@ -224,7 +245,10 @@ function discardCurrent(removeFile) {
   cur.aborted = true
   cur.pending = []
   cur.pendingBytes = 0
+  cur.ackDeferred = false
   S.current = null
+  // 队列代际作废：旧会话还在排队的消息整批丢掉，别让它们污染下一次任务
+  S.queue.length = 0
   if (removeFile) fs.deleteFile(cur.uri, () => {})
   return cur
 }
@@ -365,32 +389,48 @@ function handleSong(msg, done) {
       done()
     }
 
-    if (existing > 0 && existing % P.CHUNK_RAW === 0) {
-      // 续传：已写入的是整块边界
-      const seq = existing / P.CHUNK_RAW
-      S.current = Object.assign({
-        id,
-        name: meta.name,
-        singer: meta.singer,
-        ext,
-        size,
-        uri,
-        total,
-        seq,
-        received: existing
-      }, newBufferState())
-      reply('song_ack', { id, offset: existing, seq, total, chunk: P.CHUNK_RAW, resume: true })
-      notify({ type: 'progress' })
-      done()
-      return
+    const proceed = () => {
+      if (existing > 0 && existing % P.CHUNK_RAW === 0) {
+        // 续传：已写入的是整块边界
+        const seq = existing / P.CHUNK_RAW
+        S.current = Object.assign({
+          id,
+          name: meta.name,
+          singer: meta.singer,
+          ext,
+          size,
+          uri,
+          total,
+          seq,
+          received: existing
+        }, newBufferState())
+        reply('song_ack', { id, offset: existing, seq, total, chunk: P.CHUNK_RAW, resume: true })
+        notify({ type: 'progress' })
+        done()
+        return
+      }
+
+      if (existing > 0) {
+        // 非整块边界（异常情况）：删掉重下
+        fs.deleteFile(uri, () => { startFresh() })
+        return
+      }
+      startFresh()
     }
 
-    if (existing > 0) {
-      // 非整块边界（异常情况）：删掉重下
-      fs.deleteFile(uri, () => { startFresh() })
-      return
-    }
-    startFresh()
+    // 存储预检：提前拒绝，别把 flash 写满（写满是整机级故障源）。
+    // free 为 0 说明固件不支持查询（storage.js 兜底返回 0），此时不做拦截。
+    const need = Math.max(0, size - existing) + P.STORAGE_RESERVE
+    getStorage((st) => {
+      const free = st && st.free ? Number(st.free) : 0
+      if (free > 0 && free < need) {
+        S.lastError = 'no_space'
+        reply('err', { id, code: 'no_space', free, need })
+        done()
+        return
+      }
+      proceed()
+    })
   })
 }
 
@@ -440,19 +480,25 @@ function handleChunk(msg, done) {
     return
   }
 
-  // 乐观确认：先进内存缓冲，凑够 FLUSH_BYTES 或收尾时统一落盘。
-  // 这样串行队列不会被单次 append 的 I/O 卡住，块可以连续吞下去。
+  // 先进内存缓冲，凑够 FLUSH_BYTES 或收尾时统一落盘。
   cur.pending.push(bytes)
   cur.pendingBytes += bytes.length
   cur.seq = seq + 1
   cur.received += bytes.length
   if (cur.pendingBytes >= P.FLUSH_BYTES && !cur.flushing) flushPending(cur)
 
-  // 批量回执：每 ACK_EVERY 块回一次累计 ack（最后一块必回），下行消息量降到 1/3
-  if (cur.pendingBytes >= P.FLUSH_BYTES || cur.seq >= cur.total || cur.seq % P.ACK_EVERY === 0) {
+  const isLast = cur.seq >= cur.total
+  // 背压：缓冲还压得住（≤ PENDING_LIMIT）或最后一块，就立即回累计 ack；
+  // 缓冲超限说明落盘没追上收包，这一块的 ack 先压住，等 flushPending 写完再补发，
+  // 手机端滑窗收不到 ack 自然停发 —— pending 因此有硬上界，不会涨爆 JS 堆被系统杀。
+  if (isLast || cur.pendingBytes <= P.PENDING_LIMIT) {
+    cur.ackDeferred = false
     reply('ack', { id: cur.id, seq: cur.seq - 1 })
+  } else {
+    cur.ackDeferred = true
   }
   notify({ type: 'progress' })
+  if (cur.seq % 10 === 0) scheduleGC()
   finish()
 }
 

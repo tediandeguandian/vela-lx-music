@@ -3,7 +3,7 @@
 给 Redmi Watch 5（432×514 方屏，Vela / HyperOS）做的离线音乐接收与播放器：手机端把歌曲按块发过来，手表边收边存到本地 `internal://files/lxmusic/`，收完即可离线播放。接收通道、分块协议参考 [MiBandBox](https://github.com/lkjhg10576/MiBandBox) 的 `interconnectCore.js` / `backupProtocol.js`。
 
 - 包名：`com.tddgd.velalxmusic`（与手机端一致，同源签名才能互通）
-- 当前版本：`1.0.0-beta.6`（versionCode 14）
+- 当前版本：`1.0.0-beta.7`（versionCode 15）
 - 需要的系统能力：`system.interconnect`、`system.file`、`system.audio`、`system.volume`、`system.device`、`system.power`、`system.brightness`、`system.app`、`system.prompt`、`system.router`
 
 ## 功能
@@ -12,6 +12,7 @@
 - **播放页**：封面图标、歌名、歌手、进度条与时间，上一首 / 播放暂停 / 下一首（播完自动切下一首）、音量、删除当前歌曲。
 - **诊断面板**：①歌曲文件 ②音频属性 ③系统音量 ④内置音 ⑤本地路径，逐项独立超时，不依赖系统接口回调也能给出结论。
 - **接收**：应用在前台或后台（manifest 声明了 `background.features: ["system.audio"]`）都能收；滑窗流水线 + 累计 ack、断点续传（按已落盘长度对齐到整块边界）、重复块幂等、乱序回 nack。
+- **传输稳定性**：① 背压——内存缓冲（待落盘块）超过 40 KB 时暂缓回 ack，等积压写完再补发累计 ack，避免手表内存被写不动的数据撑爆；② 每写 10 块主动 `runGC()` 回收临时对象；③ 新任务顶掉旧任务时清空消息队列余项，并重置延迟 ack 标记；④ 收到 `song` 先查存储，剩余空间不够（文件所需 + 8 MB 余量）直接回 `err(no_space)`，不乱写半截文件。
 - 限制：单文件 ≤ 32 MB；扩展名白名单 `mp3 / flac / m4a / aac / wav / ogg / ape`；文件名、歌手会清洗控制字符。
 
 ## 目录结构
@@ -94,7 +95,7 @@ adb shell am start com.tddgd.velalxmusic
 | `library` | `items[]`（`id,name,singer,ext,size,uri,addedAt`） | 回答 `list` |
 | `info_result` | `total`, `free`, `used`, `libraryUsed`, `songs` | 回答 `info`（字节） |
 
-`err.code`：`bad_id`、`bad_ext`、`bad_size`、`too_large`、`no_song`、`bad_seq`、`bad_total`、`bad_data`（base64 非法或长度不符）、`write_failed`、`incomplete`（未收齐就发 end）、`size_mismatch`、`busy`（该 id 正在传）。
+`err.code`：`bad_id`、`bad_ext`、`bad_size`、`too_large`、`no_song`、`bad_seq`、`bad_total`、`bad_data`（base64 非法或长度不符）、`write_failed`、`incomplete`（未收齐就发 end）、`size_mismatch`、`busy`（该 id 正在传）、`no_space`（手表剩余空间不足，附带 `free`、`need` 字节数）。
 
 ## 已知限制（如实说明）
 

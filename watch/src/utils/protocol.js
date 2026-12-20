@@ -59,6 +59,16 @@ export const ACK_EVERY = 1
  */
 export const FLUSH_BYTES = 40960 // 2 × CHUNK_RAW
 
+/**
+ * 手表端内存缓冲上限（字节）。
+ * pending 超过它就不再立刻回 ack（延迟到本轮 flush 写完再补发），
+ * 让手机端滑窗停发，把 pending 峰值锁死在「上限 + 一个窗口」之内。
+ */
+export const PENDING_LIMIT = 40960 // = FLUSH_BYTES
+
+/** 存储预检的预留余量（字节）：可用空间 < 剩余需写 + 余量 时直接拒绝，别把 flash 写满 */
+export const STORAGE_RESERVE = 8 * 1024 * 1024
+
 /** 单首歌允许的最大体积（手表存储有限，超过直接拒绝） */
 export const MAX_FILE_SIZE = 32 * 1024 * 1024
 
