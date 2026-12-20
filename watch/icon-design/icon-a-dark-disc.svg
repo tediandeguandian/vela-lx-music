@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="216" viewBox="0 0 216 216">
+  <defs>
+    <radialGradient id="disc" cx="50%" cy="40%" r="62%">
+      <stop offset="0%" stop-color="#182219"/>
+      <stop offset="100%" stop-color="#050807"/>
+    </radialGradient>
+    <linearGradient id="note" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0%" stop-color="#86EFBE"/>
+      <stop offset="100%" stop-color="#2E9163"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 圆形底盘 -->
+  <circle cx="108" cy="108" r="105" fill="url(#disc)"/>
+  <circle cx="108" cy="108" r="102.5" fill="none" stroke="#3BD08F" stroke-opacity="0.55" stroke-width="3"/>
+
+  <!-- 洛雪音符：两符头 + 两符干 + 斜符杠，无下载箭头 -->
+  <g fill="url(#note)">
+    <rect x="92"  y="84" width="12" height="66"/>
+    <rect x="148" y="62" width="12" height="79"/>
+    <polygon points="92,84 160,61 160,79 92,102"/>
+    <ellipse cx="80"  cy="152" rx="23" ry="17" transform="rotate(-18 80 152)"/>
+    <ellipse cx="136" cy="143" rx="23" ry="17" transform="rotate(-18 136 143)"/>
+  </g>
+</svg>

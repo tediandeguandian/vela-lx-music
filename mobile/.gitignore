@@ -66,3 +66,7 @@ buck-out/
 
 # testing
 /coverage
+
+# 公开源码仓库不收录的生成物 / 厂商二进制
+android/app/src/main/assets/index.android.bundle
+android/app/libs/xms-wearable-lib_*_release.aar

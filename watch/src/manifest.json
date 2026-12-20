@@ -1,0 +1,69 @@
+{
+  "package": "com.tddgd.velalxmusic",
+  "name": "LX音乐",
+  "versionName": "1.0.0-beta.6",
+  "versionCode": 14,
+  "minPlatformVersion": 1100,
+  "icon": "/common/icon.png",
+  "deviceTypeList": [
+    "watch"
+  ],
+  "permissions": [
+    {
+      "name": "hapjs.permission.DEVICE_INFO"
+    }
+  ],
+  "features": [
+    {
+      "name": "system.interconnect"
+    },
+    {
+      "name": "system.file"
+    },
+    {
+      "name": "system.audio"
+    },
+    {
+      "name": "system.router"
+    },
+    {
+      "name": "system.prompt"
+    },
+    {
+      "name": "system.app"
+    },
+    {
+      "name": "system.power"
+    },
+    {
+      "name": "system.brightness"
+    },
+    {
+      "name": "system.device"
+    },
+    {
+      "name": "system.volume"
+    }
+  ],
+  "config": {
+    "designWidth": "device-width",
+    "debug": false,
+    "logLevel": "log",
+    "background": {
+      "features": [
+        "system.audio"
+      ]
+    }
+  },
+  "display": {
+    "backgroundColor": "#000000"
+  },
+  "router": {
+    "entry": "pages/home",
+    "pages": {
+      "pages/home": {
+        "component": "home"
+      }
+    }
+  }
+}

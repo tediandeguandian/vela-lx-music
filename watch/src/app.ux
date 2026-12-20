@@ -1,0 +1,12 @@
+<script>
+import { init } from './utils/receiver.js'
+
+export default {
+  onCreate() {
+    // 全局启动接收器：应用在前台/后台时都能随时收手机发来的分块数据
+    try {
+      init()
+    } catch (e) {}
+  }
+}
+</script>

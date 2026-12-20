@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="216" viewBox="0 0 216 216">
+  <defs>
+    <linearGradient id="note" x1="0.1" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#7FEFBD"/>
+      <stop offset="55%" stop-color="#4FC58C"/>
+      <stop offset="100%" stop-color="#2E9163"/>
+    </linearGradient>
+  </defs>
+  <!-- 白底圆形（同洛雪 App 图标） -->
+  <circle cx="108" cy="108" r="105" fill="#fff"/>
+  <!-- 音符：两枚大符头 + 两根粗符干 + 带甩尾的粗符杠，无下载箭头 -->
+  <g fill="url(#note)">
+    <rect x="82" y="52" width="22" height="104"/>
+    <rect x="128" y="74" width="20" height="88"/>
+    <path d="M82 48 Q110 34 146 76 Q162 92 158 122 Q142 92 82 66 Z"/>
+    <circle cx="68" cy="152" r="23"/>
+    <circle cx="129" cy="158" r="24"/>
+  </g>
+</svg>

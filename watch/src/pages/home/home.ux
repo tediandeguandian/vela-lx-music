@@ -1,0 +1,1559 @@
+<template>
+  <div class="page">
+    <!-- ==================== 列表视图 ==================== -->
+    <div class="view" if="{{ view === 'list' }}">
+      <text class="hTitle">LX音乐</text>
+      <div class="chip {{ link === 1 ? 'chipOn' : '' }}">
+        <div class="dot {{ link === 1 ? 'dotOn' : '' }}"></div>
+        <text class="chipT {{ link === 1 ? 'chipTOn' : '' }}">{{ linkText }}</text>
+      </div>
+      <div class="hDiag" @click="runDiag('')">
+        <text class="hDiagT">诊断</text>
+      </div>
+      <text class="hVer">{{ ver }}</text>
+
+      <div class="xfer" if="{{ transfer }}">
+        <div class="xRow">
+          <text class="xName">{{ transfer.name }}</text>
+          <text class="xPct">{{ transfer.percent }}%</text>
+        </div>
+        <div class="bar"><div class="barIn" style="width: {{ transferW }}px"></div></div>
+        <text class="xSub">正在接收 {{ transfer.receivedText }} / {{ transfer.sizeText }}</text>
+      </div>
+
+      <list class="list" style="top: {{ listTop }}px; height: {{ listH }}px" bounces="true">
+        <list-item type="song" class="row" for="{{ songs }}" @click="playItem($item)">
+          <div class="rowHit" @click="playItem($item)">
+            <div class="rowMain">
+              <text class="rowT">{{ $item.title }}</text>
+              <text class="rowS">{{ $item.sub }}</text>
+            </div>
+            <img class="rowPlay" src="/common/ic_play.png" />
+          </div>
+        </list-item>
+
+        <list-item type="empty" class="empty" if="{{ songs.length === 0 }}">
+          <img class="emIc" src="/common/ic_note.png" />
+          <text class="emT">暂无歌曲</text>
+          <text class="emS">打开手机端「LX Music 伴侣」</text>
+          <text class="emS">歌曲菜单点「发送到手表」</text>
+        </list-item>
+
+        <list-item type="pad" class="pad" style="height: {{ listPad }}px"></list-item>
+      </list>
+
+      <div class="mini" if="{{ hasNow }}" @click="toPlayer">
+        <img class="miniIc" if="{{ playing }}" src="/common/ic_pause.png" />
+        <img class="miniIc" if="{{ !playing }}" src="/common/ic_play.png" />
+        <div class="miniMain">
+          <text class="miniT">{{ nowTitle }}</text>
+          <text class="miniS">本地离线播放中</text>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 同步视图（接收手机推送时） ==================== -->
+    <div class="view" if="{{ view === 'sync' }}">
+      <div class="sHead">
+        <div class="sDot"></div>
+        <text class="sHeadT">同步中</text>
+      </div>
+
+      <text class="sPct">{{ syncPercent }}%</text>
+
+      <text class="sName">{{ syncName }}</text>
+      <text class="sSinger">{{ syncSinger }}</text>
+
+      <div class="sBar"><div class="sBarIn" style="width: {{ syncBarW }}px"></div></div>
+      <text class="sInfo">{{ syncRecv }} / {{ syncSize }}</text>
+      <text class="sChunk">第 {{ syncSeq }} / {{ syncTotal }} 块</text>
+
+      <div class="sTip">
+        <text class="sTipT">屏幕保持常亮</text>
+        <text class="sTipS">请让手机靠近手表，传输中勿断开</text>
+      </div>
+
+      <div class="sCancel" @click="cancelSync">
+        <text class="sCancelT">取消同步</text>
+      </div>
+    </div>
+
+    <!-- ==================== 播放视图 ==================== -->
+    <div class="view" if="{{ view === 'player' }}">
+      <div class="pBack" @click="backToList">
+        <img class="pBackIc" src="/common/ic_back.png" />
+        <text class="pBackT">列表</text>
+      </div>
+      <div class="pVol" @click="openVolume">
+        <text class="pVolT">音量</text>
+      </div>
+      <div class="pDiagBtn" @click="runDiag('')">
+        <text class="pVolT">诊断</text>
+      </div>
+      <div class="pDel" @click="removeNow">
+        <img class="pDelIc" src="/common/ic_del.png" />
+      </div>
+
+      <div class="disc {{ playing ? 'discOn' : '' }}">
+        <img class="note" src="/common/ic_note.png" />
+      </div>
+
+      <text class="pTitle">{{ nowTitle }}</text>
+      <text class="pSinger">{{ nowSinger }}</text>
+
+      <div class="pBar">
+        <div class="pBarIn" style="width: {{ pctW }}px"></div>
+      </div>
+      <text class="pCur">{{ curText }}</text>
+      <text class="pDur">{{ durText }}</text>
+
+      <div class="ctrl">
+        <div class="btnS" @click="prev">
+          <img class="cIc" src="/common/ic_prev.png" />
+        </div>
+        <div class="btnB" @click="toggle">
+          <img class="cIcL" if="{{ playing }}" src="/common/ic_pause.png" />
+          <img class="cIcL" if="{{ !playing }}" src="/common/ic_play.png" />
+        </div>
+        <div class="btnS" @click="next">
+          <img class="cIc" src="/common/ic_next.png" />
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ==================== 音量视图 ==================== -->
+    <div class="view" if="{{ view === 'volume' }}">
+      <div class="pBack" @click="closeVolume">
+        <img class="pBackIc" src="/common/ic_back.png" />
+        <text class="pBackT">播放</text>
+      </div>
+      <text class="vTitle">{{ nowTitle }}</text>
+      <text class="vPct">{{ volText }}</text>
+      <div class="vBar">
+        <div class="vBarIn" style="width: {{ volBigW }}px"></div>
+      </div>
+      <div class="vBtns">
+        <div class="vBtn" @click="volDown">
+          <text class="vBtnT">−</text>
+        </div>
+        <div class="vBtn" @click="volUp">
+          <text class="vBtnT">+</text>
+        </div>
+      </div>
+      <text class="vHint">与手表系统媒体音量同步</text>
+    </div>
+
+    <!-- ==================== 诊断浮层（任何视图都能弹出） ==================== -->
+    <div class="diag" if="{{ diagShow }}" @click="closeDiag">
+      <text class="diagT">{{ diag }}</text>
+      <text class="diagH">点一下关闭</text>
+    </div>
+  </div>
+</template>
+
+<style>
+.page {
+  width: 432px;
+  height: 514px;
+  background-color: #0E1016;
+  overflow: hidden;
+}
+.view {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 432px;
+  height: 514px;
+}
+
+/* ---------- 列表视图 ---------- */
+.hTitle {
+  position: absolute;
+  left: 26px;
+  top: 34px;
+  height: 36px;
+  line-height: 36px;
+  font-size: 26px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+.chip {
+  position: absolute;
+  right: 22px;
+  top: 36px;
+  height: 32px;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 10px;
+  padding-right: 12px;
+  border-radius: 16px;
+  background-color: #1A1E29;
+}
+.chipOn {
+  background-color: #14332B;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #6B7280;
+}
+.dotOn {
+  background-color: #34D399;
+}
+.chipT {
+  margin-left: 6px;
+  font-size: 13px;
+  color: #9AA3B2;
+}
+.chipTOn {
+  color: #C7F9E4;
+}
+
+.xfer {
+  position: absolute;
+  left: 20px;
+  top: 86px;
+  width: 392px;
+  height: 96px;
+  border-radius: 24px;
+  background-color: #1A2030;
+  padding: 14px 18px 0px 18px;
+}
+.xRow {
+  width: 356px;
+  height: 28px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.xName {
+  width: 286px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 17px;
+  color: #FFFFFF;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.xPct {
+  width: 62px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 15px;
+  color: #8FB0FF;
+  text-align: right;
+}
+.bar {
+  margin-top: 10px;
+  width: 356px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #262E42;
+  overflow: hidden;
+}
+.barIn {
+  height: 8px;
+  border-radius: 4px;
+  background-color: #6E9BFF;
+}
+.xSub {
+  margin-top: 8px;
+  width: 356px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 13px;
+  color: #8792A6;
+}
+
+.hDiag {
+  position: absolute;
+  left: 140px;
+  top: 36px;
+  height: 32px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-radius: 16px;
+  background-color: #1A1F2C;
+  align-items: center;
+  justify-content: center;
+}
+.hDiagT {
+  font-size: 14px;
+  color: #B9C6E8;
+}
+.hVer {
+  position: absolute;
+  left: 26px;
+  top: 68px;
+  font-size: 12px;
+  color: #5C6577;
+}
+
+.list {
+  position: absolute;
+  left: 18px;
+  width: 396px;
+  padding: 0px;
+}
+.row {
+  width: 396px;
+  height: 76px;
+  margin-bottom: 10px;
+  border-radius: 24px;
+  background-color: #171B25;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 20px;
+  padding-right: 18px;
+}
+.rowHit {
+  width: 358px;
+  height: 76px;
+  flex-direction: row;
+  align-items: center;
+}
+.rowMain {
+  width: 296px;
+  height: 56px;
+  flex-direction: column;
+  justify-content: center;
+}
+.rowT {
+  width: 296px;
+  height: 30px;
+  line-height: 30px;
+  font-size: 19px;
+  color: #FFFFFF;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.rowS {
+  width: 296px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 14px;
+  color: #7E889C;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.rowPlay {
+  width: 26px;
+  height: 26px;
+  margin-left: 14px;
+}
+
+.empty {
+  width: 396px;
+  height: 300px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.emIc {
+  width: 64px;
+  height: 64px;
+  opacity: 0.25;
+  margin-bottom: 14px;
+}
+.emT {
+  height: 30px;
+  line-height: 30px;
+  font-size: 20px;
+  color: #C9D1E0;
+  margin-bottom: 6px;
+}
+.emS {
+  height: 22px;
+  line-height: 22px;
+  font-size: 14px;
+  color: #6F7A8E;
+}
+.pad {
+  width: 396px;
+}
+
+.mini {
+  position: absolute;
+  left: 18px;
+  bottom: 14px;
+  width: 396px;
+  height: 66px;
+  border-radius: 24px;
+  background-color: #222A3D;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 20px;
+  padding-right: 18px;
+}
+.miniIc {
+  width: 26px;
+  height: 26px;
+}
+.miniMain {
+  margin-left: 14px;
+  width: 300px;
+  height: 46px;
+  flex-direction: column;
+  justify-content: center;
+}
+.miniT {
+  width: 300px;
+  height: 24px;
+  line-height: 24px;
+  font-size: 17px;
+  color: #FFFFFF;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.miniS {
+  width: 300px;
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  color: #8FB0FF;
+}
+
+/* ---------- 同步视图 ---------- */
+.sHead {
+  position: absolute;
+  left: 26px;
+  top: 34px;
+  height: 36px;
+  flex-direction: row;
+  align-items: center;
+}
+.sDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background-color: #34D399;
+}
+.sHeadT {
+  margin-left: 8px;
+  height: 36px;
+  line-height: 36px;
+  font-size: 22px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+.sPct {
+  position: absolute;
+  left: 0px;
+  top: 92px;
+  width: 432px;
+  height: 104px;
+  line-height: 104px;
+  font-size: 82px;
+  font-weight: 700;
+  color: #FFFFFF;
+  text-align: center;
+}
+.sName {
+  position: absolute;
+  left: 26px;
+  top: 204px;
+  width: 380px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 20px;
+  color: #FFFFFF;
+  text-align: center;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.sSinger {
+  position: absolute;
+  left: 26px;
+  top: 236px;
+  width: 380px;
+  height: 22px;
+  line-height: 22px;
+  font-size: 14px;
+  color: #8C97AD;
+  text-align: center;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.sBar {
+  position: absolute;
+  left: 28px;
+  top: 282px;
+  width: 376px;
+  height: 10px;
+  border-radius: 5px;
+  background-color: #262C3A;
+  overflow: hidden;
+}
+.sBarIn {
+  height: 10px;
+  border-radius: 5px;
+  background-color: #6E9BFF;
+}
+.sInfo {
+  position: absolute;
+  left: 28px;
+  top: 302px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 13px;
+  color: #7C8598;
+}
+.sChunk {
+  position: absolute;
+  left: 236px;
+  top: 302px;
+  width: 168px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 13px;
+  color: #7C8598;
+  text-align: right;
+}
+.sTip {
+  position: absolute;
+  left: 20px;
+  top: 348px;
+  width: 392px;
+  height: 62px;
+  border-radius: 24px;
+  background-color: #141A26;
+  align-items: center;
+  justify-content: center;
+}
+.sTipT {
+  font-size: 17px;
+  font-weight: 700;
+  color: #8FB0FF;
+}
+.sTipS {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #6E7688;
+}
+.sCancel {
+  position: absolute;
+  left: 20px;
+  top: 424px;
+  width: 392px;
+  height: 58px;
+  border-radius: 29px;
+  background-color: #2B1A1E;
+  align-items: center;
+  justify-content: center;
+}
+.sCancelT {
+  font-size: 18px;
+  font-weight: 700;
+  color: #FF8B8B;
+}
+
+/* ---------- 播放视图 ---------- */
+.pBack {
+  position: absolute;
+  left: 22px;
+  top: 34px;
+  height: 40px;
+  flex-direction: row;
+  align-items: center;
+}
+.pBackIc {
+  width: 28px;
+  height: 28px;
+}
+.pBackT {
+  margin-left: 2px;
+  height: 40px;
+  line-height: 40px;
+  font-size: 17px;
+  color: #B9C6E8;
+}
+.pDel {
+  position: absolute;
+  right: 20px;
+  top: 34px;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+}
+.pDelIc {
+  width: 30px;
+  height: 30px;
+}
+
+.disc {
+  position: absolute;
+  left: 141px;
+  top: 68px;
+  width: 150px;
+  height: 150px;
+  border-radius: 42px;
+  background: linear-gradient(140deg, #2E3B66, #171C2E);
+  align-items: center;
+  justify-content: center;
+}
+.discOn {
+  background: linear-gradient(140deg, #4A63C8, #222B55);
+}
+.note {
+  width: 74px;
+  height: 74px;
+  opacity: 0.92;
+}
+
+.pTitle {
+  position: absolute;
+  left: 26px;
+  top: 226px;
+  width: 380px;
+  height: 32px;
+  line-height: 32px;
+  font-size: 23px;
+  font-weight: 700;
+  color: #FFFFFF;
+  text-align: center;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.pSinger {
+  position: absolute;
+  left: 26px;
+  top: 258px;
+  width: 380px;
+  height: 24px;
+  line-height: 24px;
+  font-size: 15px;
+  color: #8C97AD;
+  text-align: center;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+
+.pBar {
+  position: absolute;
+  left: 28px;
+  top: 294px;
+  width: 376px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #262C3A;
+  overflow: hidden;
+}
+.pBarIn {
+  height: 8px;
+  border-radius: 4px;
+  background-color: #6E9BFF;
+}
+.pCur {
+  position: absolute;
+  left: 28px;
+  top: 308px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 13px;
+  color: #7C8598;
+}
+.pDur {
+  position: absolute;
+  left: 298px;
+  top: 308px;
+  width: 106px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 13px;
+  color: #7C8598;
+  text-align: right;
+}
+
+.pVol {
+  position: absolute;
+  right: 66px;
+  top: 34px;
+  height: 40px;
+  padding-left: 12px;
+  padding-right: 12px;
+  border-radius: 20px;
+  background-color: #1A1F2C;
+  align-items: center;
+  justify-content: center;
+}
+.pVolT {
+  font-size: 15px;
+  color: #B9C6E8;
+}
+
+/* 播放诊断：点「诊断」后铺在播放页上，结果直接截图即可 */
+.pDiagBtn {
+  position: absolute;
+  left: 100px;
+  top: 34px;
+  height: 40px;
+  padding-left: 12px;
+  padding-right: 12px;
+  border-radius: 20px;
+  background-color: #1A1F2C;
+  align-items: center;
+  justify-content: center;
+}
+.diag {
+  position: absolute;
+  left: 12px;
+  top: 78px;
+  width: 408px;
+  padding: 12px;
+  border-radius: 16px;
+  background-color: #0E1220;
+  border: 1px solid #2A3450;
+}
+.diagT {
+  width: 384px;
+  font-size: 14px;
+  line-height: 21px;
+  color: #CFE0FF;
+}
+.diagH {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #6E7A99;
+}
+
+/* ---------- 音量视图 ---------- */
+.vTitle {
+  position: absolute;
+  left: 26px;
+  top: 86px;
+  width: 380px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 18px;
+  color: #8C97AD;
+  text-align: center;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.vPct {
+  position: absolute;
+  left: 0px;
+  top: 128px;
+  width: 432px;
+  height: 96px;
+  line-height: 96px;
+  font-size: 80px;
+  font-weight: 700;
+  color: #FFFFFF;
+  text-align: center;
+}
+.vBar {
+  position: absolute;
+  left: 28px;
+  top: 246px;
+  width: 376px;
+  height: 14px;
+  border-radius: 7px;
+  background-color: #262C3A;
+  overflow: hidden;
+}
+.vBarIn {
+  height: 14px;
+  border-radius: 7px;
+  background-color: #6E9BFF;
+}
+.vBtns {
+  position: absolute;
+  left: 0px;
+  top: 288px;
+  width: 432px;
+  height: 108px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.vBtn {
+  width: 150px;
+  height: 96px;
+  border-radius: 30px;
+  background-color: #1A1F2C;
+  margin-left: 14px;
+  margin-right: 14px;
+  align-items: center;
+  justify-content: center;
+}
+.vBtnT {
+  font-size: 54px;
+  color: #E6EDFB;
+}
+.vHint {
+  position: absolute;
+  left: 0px;
+  top: 424px;
+  width: 432px;
+  height: 24px;
+  line-height: 24px;
+  font-size: 13px;
+  color: #6E7688;
+  text-align: center;
+}
+
+.ctrl {
+  position: absolute;
+  left: 0px;
+  top: 398px;
+  width: 432px;
+  height: 84px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.btnS {
+  width: 56px;
+  height: 56px;
+  border-radius: 28px;
+  background-color: #1A1F2C;
+  margin-left: 14px;
+  margin-right: 14px;
+  align-items: center;
+  justify-content: center;
+}
+.btnB {
+  width: 76px;
+  height: 76px;
+  border-radius: 38px;
+  background-color: #3F63E0;
+  margin-left: 16px;
+  margin-right: 16px;
+  align-items: center;
+  justify-content: center;
+}
+.cIc {
+  width: 24px;
+  height: 24px;
+}
+.cIcL {
+  width: 32px;
+  height: 32px;
+}
+</style>
+
+<script>
+import audio from '@system.audio'
+import prompt from '@system.prompt'
+import volume from '@system.volume'
+import { getInfo as fsGetInfo, copy as fsCopy, deleteFile as fsDeleteFile, access as fsAccess } from '../../utils/fs'
+import { invoke } from '../../utils/api.js'
+import { init, subscribe, getState, removeSong, abortCurrent } from '../../utils/receiver.js'
+import { formatSize, formatTime } from '../../utils/protocol.js'
+
+/** @system.power 在部分固件上可能不存在，取不到就降级 */
+const loadPower = () => {
+  try {
+    const m = require('@system.power')
+    return m && (m.default || m)
+  } catch (e) {
+    return null
+  }
+}
+
+/**
+ * 保持常亮的正路是 @system.brightness 的 setKeepScreenOn。
+ * 同通道上的「弦电子书」用的就是它（rpk 能力清单里只有 system.brightness，没有 system.power），
+ * 说明 Redmi Watch 5 / HyperOS 上 power.acquireWakeLock 拿不到屏幕（只能防 CPU 休眠）。
+ */
+const loadBrightness = () => {
+  try {
+    const m = require('@system.brightness')
+    return m && (m.default || m)
+  } catch (e) {
+    return null
+  }
+}
+
+const WAKE_TIMEOUT = 60 * 60 * 1000
+
+/** 诊断用：把内置自检音拷到本地目录，验证「本地路径能不能播」 */
+const PROBE_URI = 'internal://files/lxmusic/_probe.mp3'
+
+export default {
+  private: {
+    view: 'list',
+    link: 0,
+    linkText: '等待手机',
+    songs: [],
+    transfer: null,
+    transferW: 0,
+    listTop: 92,
+    listH: 410,
+    listPad: 24,
+    syncing: false,
+    syncPercent: 0,
+    syncName: '',
+    syncSinger: '',
+    syncRecv: '0 B',
+    syncSize: '0 B',
+    syncSeq: 0,
+    syncTotal: 0,
+    syncBarW: 3,
+    hasNow: false,
+    playing: false,
+    nowId: '',
+    nowTitle: '未在播放',
+    nowSinger: '',
+    pctW: 0,
+    curText: '00:00',
+    durText: '--:--',
+    curRaw: 0,
+    durRaw: 0,
+    playIndex: -1,
+    vol: 70,
+    volText: '70%',
+    volBigW: 0,
+    diag: '',
+    diagShow: false,
+    ver: '1.0.0-beta.6'
+  },
+
+  onInit() {
+    this._unsub = null
+    this._timer = null
+    this._power = null
+    this._bright = null
+    this._wakeTimer = null
+    this._uri = ''
+    this._err = 0
+    this.wantPlay = false
+    this.bindAudio()
+    this.loadVolume()
+  },
+
+  onShow() {
+    try { init() } catch (e) {}
+    if (!this._unsub) {
+      this._unsub = subscribe((evt) => this.onEvent(evt))
+    }
+    this.applyState()
+    // 冷启动时 app.ux 的 loadLibrary 是异步的，首次 library 通知可能早于页面订阅，
+    // 这里补一次延迟刷新，确保读盘完成后歌曲列表能出来。
+    setTimeout(() => {
+      if (this._unsub) this.applyState()
+    }, 150)
+    if (this.hasNow && !this._timer) this.startPolling()
+  },
+
+  onHide() {
+    // 退到后台就不再占着电源锁
+    this.keepAwake(false)
+  },
+
+  onDestroy() {
+    if (this._unsub) {
+      try { this._unsub() } catch (e) {}
+      this._unsub = null
+    }
+    if (this._timer) {
+      clearInterval(this._timer)
+      this._timer = null
+    }
+    this.keepAwake(false)
+    this.wantPlay = false
+    try { audio.stop() } catch (e) {}
+  },
+
+  /* ---------------- 音频事件 ---------------- */
+  bindAudio() {
+    try {
+      audio.onplay = () => { this._ev = (this._ev || 0) + 1; this.playing = true }
+      audio.onpause = () => { this.playing = false }
+      audio.onstop = () => {
+        // 播放结束/手动 stop：若当前是播放完毕，由 onended 处理切歌
+      }
+      audio.onended = () => { this.onEnded() }
+      // 拿到音频数据后再起播最稳，避免 src 还没加载就 play 被丢掉
+      audio.onloadeddata = () => { this.startAudio() }
+      audio.ondurationchange = (d) => {
+        const dur = Number(d && d.duration)
+        if (isFinite(dur) && dur > 0) {
+          this.durRaw = dur
+          this.durText = formatTime(dur)
+        }
+      }
+      audio.onerror = () => {
+        this._err = (this._err || 0) + 1
+        this.onAudioError()
+      }
+    } catch (e) {}
+  },
+
+  /** 真正起播：有些固件 set 完 src 不触发 loadeddata，这里同时用定时器兜底 */
+  startAudio() {
+    if (!this.wantPlay) return
+    try { audio.play() } catch (e) {}
+    // 这块固件不回 play 事件也不推进 currentTime，没报错就按“在播”显示
+    setTimeout(() => {
+      if (this.wantPlay && (this._err || 0) === 0) this.playing = true
+    }, 500)
+  },
+
+  /** 读音频属性：接口回调不可靠时，属性是唯一能拿到的真实数据 */
+  readProps() {
+    const p = { dur: NaN, cur: -1, vol: NaN, src: '' }
+    try { const v = Number(audio.duration); if (isFinite(v)) p.dur = v } catch (e) {}
+    try { const v = Number(audio.currentTime); if (isFinite(v)) p.cur = v } catch (e) {}
+    try { const v = Number(audio.volume); if (isFinite(v)) p.vol = v } catch (e) {}
+    try { p.src = String(audio.src || '') } catch (e) {}
+    return p
+  },
+
+  /** error 事件只是线索，真正判定看 currentTime 有没有推进 */
+  onAudioError() {
+    if (!this.wantPlay) return
+    if ((this._err || 0) > 3) {
+      this.failPlay()
+      return
+    }
+    setTimeout(() => {
+      if (!this.wantPlay) return
+      try { audio.src = this._uri } catch (e) {}
+      try { audio.currentTime = 0 } catch (e) {}
+      this.startAudio()
+      setTimeout(() => { this.verifyPlayback(1) }, 1200)
+    }, 350)
+  },
+
+  failPlay() {
+    this.wantPlay = false
+    this.playing = false
+    prompt.showToast({ message: '播放失败，已打开诊断', duration: 2600 })
+    this.runDiag(this._uri)
+  },
+
+  /**
+   * 判断「真的在响」。
+   * 实测（Vela 模拟器 vela-miwear-watch-5.0）：play() 成功时不会有 error，
+   * 但 duration 恒为 -1、currentTime 恒为 0，进度根本读不到。
+   * 所以只把 currentTime 推进当「锦上添花」，判失败只认 error 事件。
+   */
+  measurePlay(cb) {
+    const t0 = this.readProps().cur
+    setTimeout(() => {
+      const p = this.readProps()
+      const advanced = p.cur > 0.1 || p.cur > t0 + 0.05
+      cb(advanced, p)
+    }, 700)
+  },
+
+  verifyPlayback(attempt) {
+    if (!this.wantPlay) return
+    this.measurePlay((advanced) => {
+      if (!this.wantPlay) return
+      if (advanced) { this.playing = true; return }
+      this.retryOrFail(attempt)
+    })
+  },
+
+  retryOrFail(attempt) {
+    if (!this.wantPlay) return
+    // 没有任何 error 事件 = 播放器接受了这个文件；进度读不到不代表没在放
+    if ((this._err || 0) < 2) {
+      this.playing = true
+      if (attempt < 1) {
+        try { audio.src = this._uri } catch (e) {}
+        try { audio.currentTime = 0 } catch (e) {}
+        this.startAudio()
+        setTimeout(() => { this.verifyPlayback(attempt + 1) }, 1200)
+      }
+      return
+    }
+    if (attempt >= 1) {
+      this.failPlay()
+      return
+    }
+    try { audio.src = this._uri } catch (e) {}
+    try { audio.currentTime = 0 } catch (e) {}
+    setTimeout(() => { this.startAudio() }, 150)
+    setTimeout(() => { this.verifyPlayback(attempt + 1) }, 1500)
+  },
+
+  /** 把库里记录的 uri 统一成 @system.audio 能读的绝对 uri */
+  normUri(u) {
+    if (!u) return ''
+    if (u.indexOf('internal://') === 0) return u
+    if (u.charAt(0) === '/') return 'internal:' + u
+    return 'internal://files/lxmusic/' + u.replace(/^lxmusic\//, '')
+  },
+
+  /** 设置 src 并起播；文件不在了就直接提示重新同步，不再静默失败 */
+  doPlay(uri) {
+    if (!uri) return
+    this._uri = uri
+    this._err = 0
+    // 系统媒体音量为 0 时「在播但没声音」会被当成播不动，先抬到能听见的档位
+    if (this.vol <= 0) {
+      try { this.setVol(40) } catch (e) {}
+    }
+    try {
+      audio.src = uri
+      audio.autoplay = false
+      audio.muted = false
+      this.syncAudioVolume()
+    } catch (e) {}
+    // 多段补发 play：src 加载完成时机在不同固件上差异很大
+    setTimeout(() => { this.startAudio() }, 60)
+    setTimeout(() => { this.startAudio() }, 420)
+    setTimeout(() => { this.verifyPlayback(0) }, 1800)
+  },
+
+  /* ---------------- 播放诊断 ---------------- */
+  /**
+   * 只靠属性 + 带超时兜底的接口调用做诊断：
+   * ① 文件在不在 ② 音频属性（真实数据源） ③ 系统音量
+   * ④ 内置资源音能不能播 ⑤ 拷到 internal://files 后能不能播
+   * 每行都有独立超时，任何一项不回调也会出结果。
+   */
+  runDiag(uri) {
+    const target = uri || this._uri || ''
+    this.wantPlay = false
+    this.diagShow = true
+    const names = ['①歌曲文件', '②音频属性', '③系统音量', '④内置音', '⑤本地路径']
+    const out = ['', '', '', '', '']
+    const paint = () => {
+      const lines = []
+      for (let i = 0; i < 5; i++) lines.push(names[i] + '：' + (out[i] || '等待…'))
+      this.diag = lines.join('\n')
+    }
+    const set = (i, txt) => { if (out[i]) return; out[i] = txt; paint() }
+    const guard = (i, txt, ms) => setTimeout(() => set(i, txt), ms || 3000)
+    paint()
+    try { audio.stop() } catch (e) {}
+
+    // ① 文件
+    guard(0, '接口无回调')
+    if (!target) set(0, '未选歌')
+    else {
+      fsGetInfo(target, (info) => {
+        set(0, info ? Math.round((info.length || 0) / 1024) + 'KB' : '读不到')
+      })
+    }
+
+    // ② 属性直读，不依赖任何回调
+    const p = this.readProps()
+    const shortSrc = p.src ? p.src.replace('internal://files/lxmusic/', '') : '空'
+    set(1, 'dur=' + (isFinite(p.dur) && p.dur > 0 ? p.dur.toFixed(1) + 's' : 'NaN') +
+      ' cur=' + (p.cur >= 0 ? p.cur.toFixed(1) + 's' : '?') +
+      ' vol=' + (isFinite(p.vol) ? Math.round(p.vol * 100) + '%' : '?') +
+      ' err=' + (this._err || 0) + ' ev=' + (this._ev || 0) +
+      ' src=' + shortSrc)
+
+    // ③ 系统媒体音量
+    guard(2, '接口无回调')
+    try {
+      invoke(volume.getMediaValue, {}, (ok, d) => {
+        set(2, ok && d && typeof d.value === 'number' ? Math.round(d.value * 100) + '%' : '读不到')
+      })
+    } catch (e) { set(2, '接口异常') }
+
+    // ④ 内置资源音
+    guard(3, '无结果')
+    this.probeUri('/common/selftest.mp3', (t) => {
+      set(3, t)
+      // ⑤ 复制到本地目录再播
+      guard(4, '复制无回调')
+      fsCopy('/common/selftest.mp3', PROBE_URI, (ok) => {
+        if (!ok) { set(4, '复制失败'); return }
+        set(4, '已复制，播放中…')
+        out[4] = ''
+        this.probeUri(PROBE_URI, (t2) => {
+          set(4, t2)
+          fsDeleteFile(PROBE_URI, () => {})
+        })
+      })
+    })
+  },
+
+  /** 播一个“已知能播”的文件：currentTime 推进或没有 error 都算能播 */
+  probeUri(uri, cb) {
+    let done = false
+    const report = (txt) => { if (done) return; done = true; cb(txt) }
+    try { audio.stop() } catch (e) {}
+    const err0 = this._err || 0
+    setTimeout(() => {
+      try {
+        audio.src = uri
+        audio.autoplay = false
+        audio.muted = false
+        audio.volume = 1
+      } catch (e) {}
+      setTimeout(() => { try { audio.play() } catch (e) {} }, 120)
+      const t0 = this.readProps().cur
+      setTimeout(() => {
+        const q = this.readProps()
+        const err1 = this._err || 0
+        if (q.cur > t0 + 0.05) report('可播放 ' + q.cur.toFixed(1) + 's')
+        else if (isFinite(q.dur) && q.dur > 0) report('已载入 ' + q.dur.toFixed(1) + 's 但没推进')
+        else if (err1 === err0) report('无报错（进度不可读）')
+        else report('报错 ' + (err1 - err0) + ' 次')
+        setTimeout(() => { try { audio.stop() } catch (e) {} }, 200)
+      }, 1700)
+    }, 80)
+  },
+
+  /* ---------------- 接收器状态同步 ---------------- */
+  /** 取消当前同步：手机端会被回执打断，手表回到列表并关掉常亮 */
+  cancelSync() {
+    try { abortCurrent() } catch (e) {}
+    try { prompt.showToast({ message: '已取消同步', duration: 1200 }) } catch (e) {}
+    this.applyState()
+  },
+
+  onEvent(evt) {
+    if (!evt) return
+    if (evt.type === 'aborted') {
+      try { prompt.showToast({ message: '同步已中断', duration: 1600 }) } catch (e) {}
+    }
+    if (evt.type === 'done') {
+      const it = evt.item || {}
+      prompt.showToast({ message: '《' + (it.name || '歌曲') + '》已保存到手表', duration: 2200 })
+    }
+    this.applyState()
+  },
+
+  applyState() {
+    let st = null
+    try { st = getState() } catch (e) {}
+    if (!st) return
+
+    this.link = st.link
+    this.linkText = st.link === 1 ? '已连接' : (st.link === 2 ? '已断开' : '等待手机')
+
+    const list = st.library || []
+    const mapped = []
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i]
+      const singer = it.singer || ''
+      const sub = (singer ? singer + ' · ' : '') + formatSize(it.size) + ' · ' + String(it.ext || '').toUpperCase()
+      mapped.push({
+        id: it.id,
+        uri: it.uri,
+        title: it.name || '未知歌曲',
+        singer: singer || '未知歌手',
+        sub: sub,
+        size: it.size
+      })
+    }
+    this.songs = mapped
+
+    const t = st.transfer
+    if (t) {
+      this.syncing = true
+      this.transfer = {
+        name: t.name || '未知歌曲',
+        percent: t.percent,
+        receivedText: formatSize(t.received),
+        sizeText: formatSize(t.size)
+      }
+      this.transferW = Math.max(2, Math.floor(356 * t.percent / 100))
+      this.listTop = 196
+      this.listH = 306
+
+      // 同步界面数据
+      this.syncPercent = t.percent || 0
+      this.syncName = t.name || '未知歌曲'
+      this.syncSinger = t.singer || '未知歌手'
+      this.syncRecv = formatSize(t.received)
+      this.syncSize = formatSize(t.size)
+      this.syncTotal = t.total || 0
+      this.syncSeq = t.total ? Math.min(t.seq || 0, t.total) : 0
+      this.syncBarW = Math.max(3, Math.floor(376 * (t.percent || 0) / 100))
+      // 一旦开始接收就切到同步界面，并保持屏幕常亮
+      if (this.view !== 'sync') this.view = 'sync'
+      this.keepAwake(true)
+    } else {
+      this.transfer = null
+      this.transferW = 0
+      this.listTop = 92
+      this.listH = 410
+      this.syncing = false
+      if (this.view === 'sync') this.view = 'list'
+      this.keepAwake(false)
+    }
+    this.listPad = this.hasNow ? 96 : 24
+
+    // 正在播放的歌被删了：回退
+    if (this.hasNow) {
+      let still = false
+      for (let i = 0; i < mapped.length; i++) {
+        if (mapped[i].id === this.nowId) { still = true; this.playIndex = i; break }
+      }
+      if (!still) {
+        this.resetNow()
+        if (this.view === 'player') this.view = 'list'
+      }
+    }
+  },
+
+  /* ---------------- 同步时保持屏幕常亮 ---------------- */
+  keepAwake(on) {
+    const b = this._bright || (this._bright = loadBrightness())
+    const p = this._power || (this._power = loadPower())
+    const apply = () => {
+      if (b && typeof b.setKeepScreenOn === 'function') {
+        try {
+          b.setKeepScreenOn({ keepScreenOn: !!on, success: () => {}, fail: () => {} })
+        } catch (e) {}
+      }
+      if (p) {
+        try {
+          if (on && typeof p.acquireWakeLock === 'function') {
+            p.acquireWakeLock({ timeout: WAKE_TIMEOUT, success: () => {}, fail: () => {} })
+          } else if (!on && typeof p.releaseWakeLock === 'function') {
+            p.releaseWakeLock()
+          }
+        } catch (e) {}
+      }
+    }
+    apply()
+    if (on) {
+      if (!this._wakeTimer) {
+        // 有些固件在无人交互几秒后会把屏幕重新交给自动息屏，同步期间反复重申
+        this._wakeTimer = setInterval(() => {
+          if (!this.syncing) {
+            this.keepAwake(false)
+            return
+          }
+          apply()
+        }, 2000)
+      }
+    } else if (this._wakeTimer) {
+      clearInterval(this._wakeTimer)
+      this._wakeTimer = null
+    }
+  },
+
+  resetNow() {
+    this.wantPlay = false
+    this.hasNow = false
+    this.playing = false
+    this.nowId = ''
+    this.nowTitle = '未在播放'
+    this.nowSinger = ''
+    this.playIndex = -1
+    this.pctW = 0
+    this.curText = '00:00'
+    this.durText = '--:--'
+    this.curRaw = 0
+    this.durRaw = 0
+    this.listPad = 24
+  },
+
+  /* ---------------- 播放控制 ---------------- */
+  playItem(item) {
+    if (!item) return
+    // list-item 与内层 div 都绑了点击，防重复触发
+    const now = Date.now()
+    if (this._tapId === item.id && now - (this._tapAt || 0) < 700) return
+    this._tapId = item.id
+    this._tapAt = now
+    this.startPlay(item)
+  },
+
+  startPlay(item) {
+    let idx = -1
+    for (let i = 0; i < this.songs.length; i++) {
+      if (this.songs[i].id === item.id) { idx = i; break }
+    }
+    this.playIndex = idx
+    this.nowId = item.id
+    this.nowTitle = item.title
+    this.nowSinger = item.singer
+    this.hasNow = true
+    this.playing = true
+    this.curRaw = 0
+    this.durRaw = 0
+    this.pctW = 0
+    this.curText = '00:00'
+    this.durText = '--:--'
+    this.view = 'player'
+    this.listPad = 96
+
+    this.wantPlay = true
+    this._err = 0
+    const uri = this.normUri(item.uri)
+    this._uri = uri
+    try { audio.stop() } catch (e) {}
+    // 先确认文件还在：传输中断/被清理时 library 里的条目可能已经失效
+    let started = false
+    const go = (ok) => {
+      if (started) return
+      started = true
+      if (!ok) {
+        this.wantPlay = false
+        this.playing = false
+        prompt.showToast({ message: '手表中找不到这首歌，请重新同步', duration: 2400 })
+        return
+      }
+      this.doPlay(uri)
+    }
+    fsAccess(uri, (ok) => go(ok))
+    // 个别固件的 access 回调不返回，别因此卡住整个起播流程
+    setTimeout(() => go(true), 900)
+    this.startPolling()
+  },
+
+  toggle() {
+    if (this.playIndex < 0) {
+      if (this.songs.length > 0) this.startPlay(this.songs[0])
+      return
+    }
+    if (this.playing) {
+      this.wantPlay = false
+      try { audio.pause() } catch (e) {}
+      this.playing = false
+    } else {
+      this.resumePlay()
+    }
+  },
+
+  /** 暂停后恢复：个别固件 pause 之后 play 不生效，重设 src 并从暂停点续上 */
+  resumePlay() {
+    if (!this._uri) return
+    this.playing = true
+    this.wantPlay = true
+    this._err = 0
+    const keep = this.curRaw
+    try { audio.play() } catch (e) {}
+    setTimeout(() => {
+      if (!this.wantPlay) return
+      try {
+        audio.getPlayState({
+          success: (d) => {
+            if (d && d.state === 'play') { this.playing = true; return }
+            try { audio.src = this._uri } catch (e) {}
+            setTimeout(() => {
+              try { if (keep > 0) audio.currentTime = keep } catch (e) {}
+              try { audio.play() } catch (e) {}
+              setTimeout(() => { this.verifyPlayback(1) }, 1500)
+            }, 150)
+          },
+          fail: () => { this.verifyPlayback(1) }
+        })
+      } catch (e) { this.verifyPlayback(1) }
+    }, 700)
+  },
+
+  step(delta) {
+    const n = this.songs.length
+    if (n === 0) return
+    let i = this.playIndex
+    if (i < 0) i = 0
+    else i = (i + delta + n) % n
+    this.startPlay(this.songs[i])
+  },
+
+  prev() { this.step(-1) },
+
+  next() { this.step(1) },
+
+  onEnded() {
+    if (this.songs.length > 1 && this.playIndex >= 0) {
+      this.step(1)
+      return
+    }
+    this.playing = false
+    this.curText = this.durRaw > 0 ? formatTime(this.durRaw) : this.curText
+    this.pctW = 376
+  },
+
+  /* ---------------- 音量 ---------------- */
+  loadVolume() {
+    try {
+      invoke(volume.getMediaValue, {}, (ok, d) => {
+        const v = ok && d && typeof d.value === 'number' ? d.value : null
+        if (v != null) this.vol = Math.max(0, Math.min(100, Math.round(v * 100)))
+        this.syncAudioVolume()
+      })
+      // 侧键/系统调音量时同步到界面
+      volume.onMediaValueChanged = (res) => {
+        if (!res || typeof res.value !== 'number') return
+        this.vol = Math.max(0, Math.min(100, Math.round(res.value * 100)))
+        this.syncAudioVolume()
+      }
+    } catch (e) {
+      this.syncAudioVolume()
+    }
+  },
+
+  syncAudioVolume() {
+    this.volText = this.vol + '%'
+    this.volBigW = Math.max(0, Math.min(376, Math.round(376 * this.vol / 100)))
+    try { if (typeof audio.volume === 'number') audio.volume = this.vol / 100 } catch (e) {}
+    try { audio.muted = this.vol === 0 } catch (e) {}
+  },
+
+  setVol(v) {
+    const n = Math.max(0, Math.min(100, Math.round(v / 10) * 10))
+    this.vol = n
+    this.volText = n + '%'
+    this.volBigW = Math.max(0, Math.min(376, Math.round(376 * n / 100)))
+    try {
+      invoke(volume.setMediaValue, { value: n / 100 }, () => { this.syncAudioVolume() })
+    } catch (e) {
+      this.syncAudioVolume()
+    }
+  },
+
+  volDown() { this.setVol(this.vol - 10) },
+  volUp() { this.setVol(this.vol + 10) },
+
+  closeDiag() {
+    this.diagShow = false
+  },
+
+  openVolume() {
+    this.view = 'volume'
+  },
+
+  closeVolume() {
+    this.view = 'player'
+  },
+
+  startPolling() {
+    if (this._timer) return
+    // 只读属性：getPlayState 的回调在这块固件上不返回
+    this._timer = setInterval(() => {
+      const p = this.readProps()
+      if (isFinite(p.dur) && p.dur > 0) {
+        this.durRaw = p.dur
+        this.durText = formatTime(p.dur)
+      }
+      if (p.cur >= 0) {
+        this.curRaw = p.cur
+        this.curText = formatTime(p.cur)
+        if (this.durRaw > 0) {
+          this.pctW = Math.min(376, Math.floor(376 * p.cur / this.durRaw))
+        }
+      }
+    }, 500)
+  },
+
+  /* ---------------- 视图切换与删除 ---------------- */
+  toPlayer() {
+    this.view = 'player'
+  },
+
+  backToList() {
+    this.view = 'list'
+    this.applyState()
+  },
+
+  removeNow() {
+    const id = this.nowId
+    if (!id) return
+    try { audio.stop() } catch (e) {}
+    this.resetNow()
+    try { removeSong(id) } catch (e) {}
+    this.view = 'list'
+    prompt.showToast({ message: '已从手表删除', duration: 1600 })
+    this.applyState()
+  }
+}
+</script>
