@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "build": "aiot build",
-    "release": "aiot release --enable-jsc",
+    "release": "node tools/build-profiles.mjs --profile rw432",
     "test": "node test/receiver.test.mjs && node test/receiver-fixes.mjs && node test/backpressure.test.mjs && node test/lyrics-asset.test.mjs && node test/integrity.test.mjs && node test/online.test.mjs && node test/back.test.mjs && node test/direct.test.mjs && node tools/test-profiles.mjs",
     "release:profiles": "node tools/build-profiles.mjs --all",
     "release:profile": "node tools/build-profiles.mjs --profile",

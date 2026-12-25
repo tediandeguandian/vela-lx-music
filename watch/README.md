@@ -60,7 +60,7 @@ icon-design/             图标设计稿与生成脚本
 ```bash
 npm install
 npm test                # 协议模拟测试 + profiles 校验（Node 直接跑，不需要模拟器）
-npm run release         # 仅当前源码（rw432 基线）→ dist/com.tddgd.velalxmusic.release.<version>.rpk
+npm run release         # 仅 rw432 → dist/com.tddgd.velalxmusic.rw.release.<version>.rpk（与 MiBandBox 的 .rw. 一致）
 npm run release:profiles # 全部机型各出一个 rpk（构建期按 profiles/*.json 物化到独立临时目录，不污染源码树）
 npm run release:profile -- <id>  # 只出某一个机型，如 rw432 / watch466 / band10
 npm run build           # aiot build → 测试签名包，勿分发
@@ -70,7 +70,7 @@ npm run build           # aiot build → 测试签名包，勿分发
 
 - 源码固定为 **432×514 设计画布**（`.page > .stage`）；`profiles/<id>.json` 是各机型唯一真源，记录屏幕宽高/形状/ppi 与 `.stage` 的 `scale/x/y`。
 - `tools/apply-profile.mjs` 在独立目录物化一个 profile：复制源码树、生成 `src/common/layout.js`（`PROFILE/SCREEN/STAGE`）、把 `.page` 尺寸与 `.stage` 的 `transform: scale()`/偏移追加到 `home.ux` 的样式末尾，并支持 `files` 逐文件替换对做后续机型专属微调。
-- `tools/build-profiles.mjs` 逐机型在临时目录跑 `aiot release --enable-jsc`，产物复制到 `dist/`；包名都保持 `com.tddgd.velalxmusic`（与手机端同签名才能互通），通过文件名机型段区分：`rw432` 无段，`pro336` → `.pro.`，`band10` → `.band10.`，`band9` → `.band9.`，`watch466` → `.S3_4_4S.`，`watch466_41` → `.S4_5-41.`，`watch480` → `.S5.`。
+- `tools/build-profiles.mjs` 逐机型在临时目录跑 `aiot release --enable-jsc`，产物复制到 `dist/`；包名都保持 `com.tddgd.velalxmusic`（与手机端同签名才能互通），通过文件名机型段区分：`rw432` → `.rw.`，`pro336` → `.pro.`，`band10` → `.band10-11.`（同一包覆盖手环 10 / 10 NFC / 11 / 11 NFC），`band9` → `.band9.`，`watch466` → `.S3_4_4S.`，`watch466_41` → `.S4_5-41.`，`watch480` → `.S5.`。
 - 当前 7 个 profile：REDMI Watch 5/6（432×514 基线）、小米手环 9 Pro/10 Pro（336×480）、手环 10/11（212×520）、手环 9（192×490）、手表 S3/S4/S4 Sport（466×466）、S4 41mm/S5 41mm（466×466）、S5 46mm（480×480）。圆屏/窄屏先采用整画布等比缩放 + 居中偏移，后续可继续在 `profiles/*.json` 的 `stage`/`files` 做逐机型精细排版。
 
 安装到手表（需已开开发者模式 / ADB）：

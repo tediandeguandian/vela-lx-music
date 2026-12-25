@@ -1231,11 +1231,11 @@
   height: 76px;
   opacity: 0.6;
 }
-/* 控制键：进度条（top 360、时间 370~388）下方；屏幕可视底边约 470px，控制键与底部三键要挤进 388~470 */
+/* 控制键：进度条紧贴封面下方（封面 112~276，进度条 top 286、时间 294~312）；控制键 318~364，底部三键 402~442 */
 .nCtrl {
   position: absolute;
   left: 0px;
-  top: 378px;
+  top: 318px;
   width: 432px;
   height: 46px;
   flex-direction: row;
@@ -1269,7 +1269,7 @@
   height: 22px;
 }
 .nBar {
-  top: 346px;
+  top: 286px;
   left: 28px;
   width: 376px;
   height: 5px;
@@ -1281,7 +1281,7 @@
   background-color: #4DAF7C;
 }
 .nCur {
-  top: 356px;
+  top: 294px;
   left: 28px;
   height: 18px;
   line-height: 18px;
@@ -1289,7 +1289,7 @@
   color: rgba(255, 255, 255, 0.55);
 }
 .nDur {
-  top: 356px;
+  top: 294px;
   left: 298px;
   width: 106px;
   height: 18px;
@@ -1301,7 +1301,7 @@
 .nBottom {
   position: absolute;
   left: 0px;
-  top: 430px;
+  top: 402px;
   width: 432px;
   height: 40px;
   flex-direction: row;

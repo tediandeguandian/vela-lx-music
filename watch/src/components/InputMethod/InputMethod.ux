@@ -236,6 +236,10 @@ export default {
   background-color: #14161C;
 }
 .kbIn {
+  /* 手环 11 固件严格要求带 if 的 div 具备完整几何，否则内部绝对定位按键不布局 */
+  position: absolute;
+  left: 0px;
+  top: 0px;
   width: 432px;
   height: 204px;
   flex-direction: column;
