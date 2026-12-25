@@ -1,6 +1,6 @@
 {
   "name": "lx-watch",
-  "version": "1.0.0-beta.20",
+  "version": "1.0.0-beta.21",
   "description": "LX音乐手表端：接收手机端发送的歌曲并离线播放（小米 Vela JS 应用）",
   "private": true,
   "scripts": {
