@@ -1,6 +1,6 @@
-import { getMusicUrl } from '@/core/music'
+import { getMusicUrl, getPicPath, getLyricInfo } from '@/core/music'
 import { toast } from '@/utils/tools'
-import { isWatchBridgeAvailable, sendSongToWatch, type LocalAudioFile } from '@/utils/watchBridge'
+import { addWatchIncomingListener, isWatchBridgeAvailable, sendRawToWatch, sendSongToWatch, wakeWatch, type LocalAudioFile } from '@/utils/watchBridge'
 
 const sendingIds = new Set<string>()
 const urlExtRxp = /\.(mp3|flac|m4a|aac|wav|ogg|ape)(?:$|\?)/i
@@ -14,6 +14,12 @@ const hashId = (input: string) => {
   }
   return 'lx' + (h >>> 0).toString(36)
 }
+
+/**
+ * 这首歌在手表端的落盘 id：与发送通道（runSend）用的是同一个，不能改。
+ * 手表端用它在「我喜欢」列表里判断这首歌是否已经下载到本地。
+ */
+export const watchSongId = (info: { source?: string, id?: string }) => hashId(`${info.source ?? ''}_${info.id ?? ''}`)
 
 const guessExt = (url: string) => {
   const m = urlExtRxp.exec(url)
@@ -78,10 +84,237 @@ const reasonOf = (e: any) => {
   }
 }
 
+
 /**
- * 真正发送：先取音频地址，再发给手表。
- * 音频在手机侧缓存在 watch_send/<id>.<ext>（原生用 Range 续传），手表侧按已写长度回 seq，
- * 所以只要 id 不变，再发一次就是两端都从断点续传。
+ * 把原文 LRC 和翻译 LRC 合成一份：同时间戳的两行相邻放置，
+ * 手表端解析器会把「同一时刻的第二条」当成翻译行（sub），不用额外协议。
+ */
+const mergeLyric = (lyric?: string | null, tlyric?: string | null) => {
+  if (!lyric) return ''
+  if (!tlyric) return lyric.slice(0, 65536)
+  const tsRxp = /^((?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+)(.*)$/
+  const trans = new Map<string, string>()
+  for (const line of tlyric.split(/\r?\n/)) {
+    const m = tsRxp.exec(line)
+    if (m && m[2].trim()) trans.set(m[1], m[2].trim())
+  }
+  if (!trans.size) return lyric.slice(0, 65536)
+  const out: string[] = []
+  for (const line of lyric.split(/\r?\n/)) {
+    out.push(line)
+    const m = tsRxp.exec(line)
+    if (m && m[2].trim()) {
+      const t = trans.get(m[1])
+      if (t) out.push(m[1] + t)
+    }
+  }
+  return out.join('\n').slice(0, 65536)
+}
+
+/**
+ * 取封面地址和歌词。两件事都是「有更好、没有也能发」的附属品，
+ * 所以各自 try 掉，任何一边失败都不影响发歌本身。
+ */
+/** 毫秒 → [mm:ss.xx] 时间戳 */
+const msToStamp = (ms: number) => {
+  const v = Math.max(0, Math.round(ms))
+  const m = Math.floor(v / 60000)
+  const s = Math.floor((v % 60000) / 1000)
+  const cs = Math.floor((v % 1000) / 10)
+  return `[${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}]`
+}
+
+/**
+ * 逐字歌词（lxlyric，形如 [1234,567]字[1801,300]字）转成普通 LRC。
+ * 有些源只给逐字歌词、不给整行 lrc，手表端只认 LRC，不转的话就是「暂无歌词」。
+ */
+const lxLyricToLrc = (src: string) => {
+  if (!src) return ''
+  const out: string[] = []
+  for (const line of src.split(/\r?\n/)) {
+    const re = /\[(\d+),(\d+)\]([^[]*)/g
+    let m: RegExpExecArray | null
+    let start: number | null = null
+    let text = ''
+    while ((m = re.exec(line))) {
+      if (start == null) start = Number(m[1])
+      text += m[3]
+    }
+    const body = text.trim()
+    if (start == null || !body) continue
+    out.push(msToStamp(start) + body)
+  }
+  return out.join('\n')
+}
+
+/** 取歌词：优先整行 lrc，其次逐字歌词转换；空的话强制刷新再拉一次 */
+const collectLyric = async(musicInfo: LX.Music.MusicInfo) => {
+  const grab = async(isRefresh: boolean) => {
+    try {
+      const info = await getLyricInfo({ musicInfo, isRefresh } as any)
+      const text = mergeLyric(info.lyric, info.tlyric)
+      if (text) return text
+      return lxLyricToLrc((info as any).lxlyric || '')
+    } catch (e) {
+      return ''
+    }
+  }
+  const cached = await grab(false)
+  if (cached) return cached
+  // 缓存里没有、在线也没取到：强制刷新再试一次（有些源第一次请求会漏取）
+  return grab(true)
+}
+
+const collectAssets = async(musicInfo: LX.Music.MusicInfo) => {
+  const [picUrl, lyric] = await Promise.all([
+    (async() => {
+      try {
+        const p = await getPicPath({ musicInfo })
+        return p && /^(https?:|file:|\/)/.test(p) ? p : ''
+      } catch (e) {
+        return ''
+      }
+    })(),
+    collectLyric(musicInfo),
+  ])
+  return { picUrl, lyric }
+}
+
+/**
+ * 取封面地址与歌词（手表直连下载路线 A 用：随下载直链一起发给手表，由手表自己去拉封面/写歌词）。
+ * 与分块发送通道共用同一套取法，保证两条路径拿到的东西一致。
+ */
+export const collectWatchAssets = async(musicInfo: LX.Music.MusicInfo) => collectAssets(musicInfo)
+
+/** 单帧安全线约 12KB：歌词按 UTF-8 字节截到 8KB 以内再发给手表（超出部分手表也显示不了） */
+const truncateUtf8 = (s: string, maxBytes: number) => {
+  let out = ''
+  let bytes = 0
+  for (const ch of s) {
+    const cp = ch.codePointAt(0)!
+    const size = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+    if (bytes + size > maxBytes) break
+    out += ch
+    bytes += size
+  }
+  return out
+}
+
+/** 最近通过「发送到手表」推给手表的在线歌曲：手表直连失败兜底再来要直链时按 id 找回歌曲信息 */
+const pushedInfoCache = new Map<string, LX.Music.MusicInfoOnline>()
+const PUSHED_CACHE_MAX = 80
+export const getPushedWatchInfo = (id: string) => pushedInfoCache.get(id)
+
+/** 等手表回 online_dl_push_ack 的回调表（按 pushId） */
+const pushWaiters = new Map<string, () => void>()
+let ackSub: ReturnType<typeof addWatchIncomingListener> | null = null
+const ensureAckSub = () => {
+  if (ackSub != null) return
+  if (!isWatchBridgeAvailable) return
+  ackSub = addWatchIncomingListener((evt) => {
+    const raw = evt?.json ?? evt?.raw
+    if (!raw) return
+    try {
+      const msg = JSON.parse(raw)
+      if (!msg || msg.type !== 'online_dl_push_ack' || !msg.pushId) return
+      const cb = pushWaiters.get(String(msg.pushId))
+      if (cb) cb()
+    } catch {}
+  })
+}
+
+/** 每 1.4s 重发一次直链推送，直到收到手表 ack（手表冷启动需要几秒才注册好消息监听） */
+const PUSH_RETRY_MS = 1400
+const PUSH_TIMEOUT_MS = 11000
+const makePushId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+/**
+ * 路线 A：手机只取直链（+ 封面地址 + 截断歌词）推给手表，由手表自己用 @system.fetch 下载落盘。
+ * 先拉起手表端快应用 → 发 online_dl_push → 等手表回 online_dl_push_ack，未 ack 就重发（同一 pushId 手表只受理一次）。
+ */
+export const pushDirectToWatch = async(musicInfo: LX.Music.MusicInfo) => {
+  if (!isWatchBridgeAvailable) {
+    const e: any = new Error('当前安装包没有手表桥接模块')
+    e.code = 'no_bridge'
+    throw e
+  }
+  const info = musicInfo as LX.Music.MusicInfoOnline
+  if (!info.id || info.source === 'local') {
+    const e: any = new Error('这首歌不支持手表直连下载')
+    e.code = 'bad_args'
+    throw e
+  }
+  pushedInfoCache.delete(info.id)
+  pushedInfoCache.set(info.id, info)
+  while (pushedInfoCache.size > PUSHED_CACHE_MAX) {
+    const oldest = pushedInfoCache.keys().next().value
+    if (oldest == null) break
+    pushedInfoCache.delete(oldest)
+  }
+  const [url, assets] = await Promise.all([
+    getMusicUrl({ musicInfo }),
+    collectAssets(musicInfo),
+  ])
+  if (!url) throw new Error('没有拿到播放地址')
+  const pushId = makePushId()
+  const msg = {
+    type: 'online_dl_push',
+    pushId,
+    id: info.id,
+    sid: watchSongId(info),
+    name: info.name || '未知歌曲',
+    singer: info.singer || '未知歌手',
+    source: info.source || '',
+    url,
+    ext: guessExt(url),
+    picUrl: assets.picUrl && /^https?:\/\//i.test(assets.picUrl) ? assets.picUrl : '',
+    lyric: truncateUtf8(assets.lyric || '', 8000),
+  }
+  ensureAckSub()
+  // 手表快应用没在跑时消息会被丢掉：先拉起它，再靠重发等它把监听挂上
+  await wakeWatch()
+  let acked = false
+  let notifyAck: (() => void) | null = null
+  pushWaiters.set(pushId, () => {
+    acked = true
+    if (notifyAck) notifyAck()
+  })
+  const startedAt = Date.now()
+  try {
+    for (let i = 0; i < 10; i++) {
+      if (acked || Date.now() - startedAt > PUSH_TIMEOUT_MS) break
+      // eslint-disable-next-line no-await-in-loop
+      await sendRawToWatch(msg)
+      if (acked) break
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise<void>((resolve) => {
+        let settled = false
+        let timer: ReturnType<typeof setTimeout> | null = null
+        const fin = () => {
+          if (settled) return
+          settled = true
+          if (timer) clearTimeout(timer)
+          notifyAck = null
+          resolve()
+        }
+        notifyAck = fin
+        timer = setTimeout(fin, PUSH_RETRY_MS)
+      })
+    }
+  } finally {
+    pushWaiters.delete(pushId)
+  }
+  if (!acked) {
+    const e: any = new Error('手表没有回应（确认手表端 LX音乐 正在运行）')
+    e.code = 'timeout'
+    throw e
+  }
+  return { sid: watchSongId(info), pushId }
+}
+
+/**
+ * 手机端「发送到手表」（在线歌曲）：改走路线 A —— 只把直链推给手表，由手表自己下载。
+ * 手机不再把音频文件经蓝牙分块传给手表；蓝牙分块发送只保留给「上传本地音乐」（runLocalSend）。
  */
 const runSend = async(musicInfo: LX.Music.MusicInfo, quiet = false) => {
   if (!isWatchBridgeAvailable) {
@@ -89,11 +322,11 @@ const runSend = async(musicInfo: LX.Music.MusicInfo, quiet = false) => {
     return
   }
   if (musicInfo.source === 'local') {
-    toast('本地歌曲暂不支持发送到手表')
+    toast('本地歌曲请从「设备 → 选择本地音乐」上传')
     return
   }
   const info = musicInfo
-  const id = hashId(`${info.source}_${info.id}`)
+  const id = watchSongId(info)
   if (sendingIds.has(id)) {
     toast('这首歌正在发送到手表')
     return
@@ -101,22 +334,19 @@ const runSend = async(musicInfo: LX.Music.MusicInfo, quiet = false) => {
   sendingIds.add(id)
   const name = info.name || '未知歌曲'
   const singer = info.singer || '未知歌手'
-  if (!quiet) toast(`正在获取音频：${name}`)
+  if (!quiet) toast(`正在获取下载地址：${name}`)
   try {
-    const url = await getMusicUrl({ musicInfo })
-    if (!url) throw new Error('没有拿到播放地址')
-    const res = await sendSongToWatch({ id, url, name, singer, ext: guessExt(url) })
-    // 传完（含“手表上已有”）就不再提示续传
+    await pushDirectToWatch(info)
     if (interrupted?.id === id) {
       interrupted = null
       emitInterrupted()
     }
-    toast(res.skipped ? '手表上已有这首歌' : '已发送到手表，可在设备页查看')
+    toast(`已通知手表下载《${name}》，进度在手表上看`)
   } catch (e: any) {
     const reason = reasonOf(e)
     interrupted = { musicInfo, id, name, singer, reason, at: Date.now() }
     emitInterrupted()
-    toast(`发送未完成：${reason}，可在设备页点「重新传输」续传`)
+    toast(`通知手表下载未完成：${reason}，可在设备页点「重新传输」重试`)
   } finally {
     sendingIds.delete(id)
   }
@@ -154,6 +384,8 @@ const runLocalSend = async(file: LocalAudioFile, quiet = false) => {
       name,
       singer,
       ext: file.ext || guessExt(file.name),
+      // 本地文件的封面在内嵌标签里、歌词通常是同名 .lrc，交给原生侧自己找
+      artFromPath: file.uri,
     })
     if (interrupted?.id === id) {
       interrupted = null

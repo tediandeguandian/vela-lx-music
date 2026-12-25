@@ -1,8 +1,8 @@
 {
   "package": "com.tddgd.velalxmusic",
   "name": "LX音乐",
-  "versionName": "1.0.0-beta.7",
-  "versionCode": 15,
+  "versionName": "1.0.0-beta.20",
+  "versionCode": 28,
   "minPlatformVersion": 1100,
   "icon": "/common/icon.png",
   "deviceTypeList": [
@@ -43,6 +43,12 @@
     },
     {
       "name": "system.volume"
+    },
+    {
+      "name": "system.fetch"
+    },
+    {
+      "name": "system.vibrator"
     }
   ],
   "config": {

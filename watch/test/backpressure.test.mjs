@@ -28,7 +28,7 @@ export default {
 }
 `)
 
-// file 桩：writeArrayBuffer 故意慢 25ms 才回调 success，模拟 flash 写入慢于收包
+// file 桩：writeArrayBuffer 故意慢 600ms 才回调 success，模拟 flash 写入慢于收包
 fs.writeFileSync(path.join(stubDir, 'file.mjs'), `
 export const store = globalThis.__store || (globalThis.__store = new Map())
 export const dirs = new Set(['internal://files/'])
@@ -48,7 +48,7 @@ export default {
       const buf = o.append && cur ? Buffer.concat([cur.buf, b]) : Buffer.from(b)
       store.set(o.uri, { buf, at: Date.now() })
       o.success && o.success()
-    }, 25)
+    }, 600)
   },
   writeText(o) { store.set(o.uri, { buf: Buffer.from(o.text, 'utf8'), at: Date.now() }); o.success && o.success() },
   readText(o) { store.has(o.uri) ? o.success({ text: store.get(o.uri).buf.toString('utf8') }) : o.fail && o.fail() },
@@ -57,7 +57,7 @@ export default {
 }
 `)
 
-for (const f of ['b64.js', 'protocol.js', 'storage.js', 'api.js', 'fs.js', 'receiver.js']) {
+for (const f of ['b64.js', 'crc32.js', 'protocol.js', 'storage.js', 'api.js', 'fs.js', 'receiver.js']) {
   let code = fs.readFileSync(path.join(srcDir, f), 'utf8')
   code = code
     .replace(/from '@system\.interconnect'/g, "from './stubs/interconnect.mjs'")
@@ -85,34 +85,47 @@ R.init()
 await sleep(120)
 ic.sent.length = 0
 
-/* ---------- 1) 写盘慢时的背压 ack ---------- */
-const total = 10
+/* ---------- 1) 写盘慢时的背压（nack 驱动） ---------- */
+// 常量都从协议里取，改协议参数时测试跟着走：缓冲容量 PENDING_LIMIT 块，满 FLUSH_BYTES 落一次盘
+const FLUSH_CHUNKS = P.FLUSH_BYTES / CH
+const LIMIT_CHUNKS = Math.floor(P.PENDING_LIMIT / CH)
+assert.ok(FLUSH_CHUNKS >= 2 && LIMIT_CHUNKS > FLUSH_CHUNKS && P.ACK_EVERY >= 1)
+const total = LIMIT_CHUNKS * 2 + 2 // 一次灌进去远超缓冲容量，逼出背压
 const size = CH * total
 send({ app: P.APP_ID, v: 1, type: 'song', id: 'P', name: 'P', singer: 's', ext: 'mp3', size })
 for (let i = 0; i < 60 && !ic.sent.some((m) => m.type === 'song_ack'); i++) await sleep(10)
 assert.ok(ic.sent.some((m) => m.type === 'song_ack' && m.id === 'P'), '应先回 song_ack')
 
-// 一轮窗口（6 块）同步灌进来，此时写盘还没完成（每次 25ms）
-// 前 4 块缓冲还压得住会立刻 ack，第 5、6 块让 pending 超过 PENDING_LIMIT → ack 被压住
-for (let i = 0; i < 6; i++) chunk('P', i, total)
-const immediate = acks('P')
-assert.ok(immediate < 6, '缓冲超限后不能继续每块都 ack（6 块里应立即回执 < 6），实际 ' + immediate)
+// 同步灌入：写盘要 600ms 才回调，缓冲一满就必须 nack（而不是吞掉数据或无限占内存）
+for (let i = 0; i < total - 2; i++) chunk('P', i, total)
+const nacks = ic.sent.filter((m) => m.type === 'nack' && m.id === 'P')
+assert.ok(nacks.length > 0, '缓冲放不下时应回 nack 让手机等落盘')
+assert.ok(!store.has(P.musicUri('P', 'mp3')) || store.get(P.musicUri('P', 'mp3')).buf.length < size, '灌入瞬间不应已经全部落盘')
 
-// 等 flush 追上来：被压住的累计 ack 必须补发到 seq=5
-const lastAckSeq = () => {
-  const list = ic.sent.filter((m) => m.type === 'ack' && m.id === 'P')
-  return list.length ? list[list.length - 1].seq : -1
+// ack 的新不变量：ack 不允许比「真正落盘的内容」快太多，否则闪退后进度会往回跳一大截
+const lastAck = ic.sent.filter((m) => m.type === 'ack' && m.id === 'P').pop()
+if (lastAck) {
+  const ackedBytes = (lastAck.seq + 1) * CH
+  const onDisk = store.has(P.musicUri('P', 'mp3')) ? store.get(P.musicUri('P', 'mp3')).buf.length : 0
+  assert.ok(
+    ackedBytes <= onDisk + P.ACK_AHEAD * CH,
+    `ack(${ackedBytes}B) 不该超过落盘(${onDisk}B) + ${P.ACK_AHEAD} 块`
+  )
 }
-for (let i = 0; i < 120 && lastAckSeq() < 5; i++) await sleep(15)
-assert.equal(lastAckSeq(), 5, '写完 pending 后应补发累计 ack（seq=5）')
 
-// 放行的窗口继续把剩下的块发完
-for (let i = 6; i < total; i++) chunk('P', i, total)
-send({ app: P.APP_ID, v: 1, type: 'end', id: 'P' })
-for (let i = 0; i < 120 && !ic.sent.some((m) => m.type === 'done' && m.id === 'P'); i++) await sleep(15)
-assert.ok(ic.sent.some((m) => m.type === 'done' && m.id === 'P'), '背压恢复后应能正常收完')
+// 落盘追上后继续灌：按手机的行为「重发 + 补 end」重试，直到收完（nack 掉的那些块会被重发补上）
+let done = false
+for (let round = 0; round < 40 && !done; round++) {
+  for (let i = 0; i < total; i++) chunk('P', i, total) // 重复块会被忽略/回 ack，不会重复写
+  send({ app: P.APP_ID, v: 1, type: 'end', id: 'P' })
+  for (let i = 0; i < 40; i++) {
+    await sleep(15)
+    if (ic.sent.some((m) => m.type === 'done' && m.id === 'P')) { done = true; break }
+  }
+}
+assert.ok(done, '背压恢复后应能正常收完')
 assert.equal(store.get(P.musicUri('P', 'mp3')).buf.length, size, '落盘长度应等于文件大小')
-console.log('PASS 背压 ack：缓冲超限时压住 ack，写完补发并继续推进')
+console.log('PASS 背压：缓冲放不下时回 nack，落盘追上后继续收完')
 
 /* ---------- 2) 存储预检：空间不足直接拒绝 ---------- */
 globalThis.__free = 1024 * 1024 // 只剩 1MB

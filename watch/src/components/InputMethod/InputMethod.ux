@@ -1,0 +1,281 @@
+<!--
+  极简手表键盘（矩形屏 QWERTY）：中文拼音（候选）+ 英文 + 空格 + 删除。
+  只保留搜索框需要的功能，模板节点比原版 Vela_input_method 少很多 ——
+  原版全量组件打包进页面后 home.js 超过 1MB，在手表上加载会 OOM。
+  词库与拼音引擎沿用 Vela_input_method（MIT，见 LICENSE）：assets/dictionaryLoader.js + assets/dicUtil.js + assets/dictionary/。
+  事件：complete { content } 输出字符；delete 删除（拼音组合为空时）。
+-->
+<template>
+  <div class="kb" style="height: {{ hide ? '0px' : '204px' }}; overflow: {{ hide ? 'hidden' : 'visible' }}">
+    <div if="{{ !hide }}" class="kbIn">
+      <text class="kbCompose" if="{{ composeShow }}">{{ composeShow }}</text>
+      <div class="kbBar">
+        <div class="kbLang" @click="onLang">
+          <text class="kbLangT">{{ lang === 'cn' ? '中' : 'EN' }}</text>
+        </div>
+        <div class="kbCandBox">
+          <scroll class="kbCandScroll" scroll-x="{{ true }}">
+            <div class="kbCandRow">
+              <text class="kbCand" for="{{ item in row }}" @click="onPick(item)">{{ item }}</text>
+            </div>
+          </scroll>
+        </div>
+        <img class="kbDel" src="./assets/horizontal/del.png" @click="onDel" />
+      </div>
+      <div class="kbRow kbRow1">
+        <text class="kbKey" for="{{ item in rows[0] }}" @click="onKey(item)">{{ item }}</text>
+      </div>
+      <div class="kbRow kbRow2">
+        <text class="kbKey" for="{{ item in rows[1] }}" @click="onKey(item)">{{ item }}</text>
+      </div>
+      <div class="kbRow kbRow3">
+        <text class="kbKey" for="{{ item in rows[2] }}" @click="onKey(item)">{{ item }}</text>
+        <text class="kbSpace" @click="onSpace">空格</text>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import vibrator from '@system.vibrator'
+import { createDictionaryLoader } from './assets/dictionaryLoader.js'
+
+const ROW0 = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P']
+const ROW1 = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L']
+const ROW2 = ['Z', 'X', 'C', 'V', 'B', 'N', 'M']
+
+export default {
+  props: {
+    hide: { default: true },
+    dictionarypath: { default: '/components/InputMethod/assets/dictionary/' },
+    vibratemode: { default: 'short' }
+  },
+  data: {
+    lang: 'cn',
+    cval: '',
+    composeShow: '',
+    row: [],
+    rows: [ROW0, ROW1, ROW2]
+  },
+  onInit() {
+    // 拼音引擎/词库加载器挂在实例上（不进响应式 data）
+    Object.defineProperty(this, '_dict', { value: createDictionaryLoader(this.dictionarypath), configurable: true })
+    this.$watch('hide', 'onHideChange')
+  },
+  onDestroy() {
+    try { this._dict.destroy() } catch (e) {}
+  },
+  onHideChange(newV) {
+    if (newV) this.reset()
+  },
+  reset() {
+    this.cval = ''
+    this.composeShow = ''
+    if (this.row.length) this.row = []
+    try { this._dict.release() } catch (e) {}
+  },
+  vibrate() {
+    if (!this.vibratemode) return
+    try { vibrator.vibrate({ mode: this.vibratemode }) } catch (e) {}
+  },
+  emitText(t) {
+    if (!t) return
+    this.$emit('complete', { content: t })
+  },
+  onKey(ch) {
+    this.vibrate()
+    const c = String(ch || '').toLowerCase()
+    if (this.lang === 'cn') {
+      this.cval += c
+      this.refreshCand()
+    } else {
+      this.emitText(c)
+    }
+  },
+  /** 拼音组合变了：向词库要候选（整词在前、单字随后，最多 8 个） */
+  refreshCand() {
+    const word = this.cval
+    if (!word) {
+      this.composeShow = ''
+      if (this.row.length) this.row = []
+      this._dict.release()
+      return
+    }
+    this.composeShow = word + '_'
+    const that = this
+    this._dict.search(word, 'cn', function (data, display) {
+      if (that.cval !== word) return
+      const chars = (data && data.chars) || []
+      const multi = (data && data.multi) || {}
+      const words = (multi.words || []).slice()
+      if (multi.composed && multi.composed.length >= 2 && words.indexOf(multi.composed) === -1) words.push(multi.composed)
+      const out = []
+      const seen = {}
+      const all = words.concat(chars)
+      for (let i = 0; i < all.length && out.length < 8; i++) {
+        const w = all[i]
+        if (w && !seen[w]) { seen[w] = 1; out.push(w) }
+      }
+      that.row = out
+      that.composeShow = String(display || ((data && data.matched) || word)) + '_'
+    })
+  },
+  onPick(t) {
+    if (!t) return
+    this.vibrate()
+    this.reset()
+    this.emitText(t)
+  },
+  onDel() {
+    this.vibrate()
+    if (this.cval) {
+      this.cval = this.cval.slice(0, -1)
+      this.refreshCand()
+      return
+    }
+    this.$emit('delete', {})
+  },
+  onSpace() {
+    this.vibrate()
+    if (this.lang === 'cn' && this.cval) {
+      if (this.row && this.row.length) this.onPick(this.row[0])
+      else {
+        const raw = this.cval
+        this.reset()
+        this.emitText(raw)
+      }
+      return
+    }
+    this.emitText(' ')
+  },
+  onLang() {
+    this.vibrate()
+    if (this.cval) {
+      // 切换语言前先把未选的拼音组合提交掉（有候选取第一个，没有就输出字母）
+      if (this.row && this.row.length) this.onPick(this.row[0])
+      else {
+        const raw = this.cval
+        this.reset()
+        this.emitText(raw)
+      }
+    }
+    this.lang = this.lang === 'cn' ? 'en' : 'cn'
+    this.reset()
+  }
+}
+</script>
+
+<style>
+.kb {
+  position: absolute;
+  left: 0px;
+  bottom: 44px;
+  width: 432px;
+  background-color: #14161C;
+}
+.kbIn {
+  width: 432px;
+  height: 204px;
+  flex-direction: column;
+}
+.kbCompose {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 432px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 15px;
+  color: #8ED6B2;
+  text-align: center;
+}
+.kbBar {
+  position: absolute;
+  left: 6px;
+  top: 22px;
+  width: 420px;
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+}
+.kbLang {
+  width: 48px;
+  height: 42px;
+  border-radius: 10px;
+  background-color: #262A36;
+  align-items: center;
+  justify-content: center;
+}
+.kbLangT {
+  font-size: 18px;
+  color: #FFFFFF;
+}
+.kbCandBox {
+  width: 306px;
+  height: 42px;
+  margin-left: 6px;
+  margin-right: 6px;
+  border-radius: 12px;
+  background-color: #262626;
+  border: 2px solid #333333;
+  flex-direction: row;
+  align-items: center;
+}
+.kbCandScroll {
+  width: 300px;
+  height: 38px;
+}
+.kbCandRow {
+  height: 38px;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.kbCand {
+  height: 38px;
+  line-height: 38px;
+  font-size: 23px;
+  color: #FFFFFF;
+  margin-right: 12px;
+}
+.kbDel {
+  width: 54px;
+  height: 42px;
+}
+.kbRow {
+  position: absolute;
+  left: 6px;
+  width: 420px;
+  height: 42px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.kbRow1 { top: 68px; }
+.kbRow2 { top: 112px; }
+.kbRow3 { top: 156px; }
+.kbKey {
+  width: 40px;
+  height: 40px;
+  margin-left: 1px;
+  margin-right: 1px;
+  line-height: 40px;
+  text-align: center;
+  font-size: 22px;
+  color: #FFFFFF;
+  border-radius: 9px;
+  background-color: #262A36;
+}
+.kbSpace {
+  width: 86px;
+  height: 40px;
+  margin-left: 3px;
+  line-height: 40px;
+  text-align: center;
+  font-size: 16px;
+  color: #C9D1E0;
+  border-radius: 9px;
+  background-color: #262A36;
+}
+</style>

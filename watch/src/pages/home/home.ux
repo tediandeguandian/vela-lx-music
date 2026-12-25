@@ -1,8 +1,13 @@
+<import name="input-method" src="../../components/InputMethod/InputMethod.ux"></import>
 <template>
-  <div class="page">
+  <!-- 返回手势：@touch* 自己算位移（@swipe 在列表上有滚动条时不触发，且会与触摸识别重复触发） -->
+  <div class="page" @touchstart="onTouchStart" @touchmove="onTouchMove" @touchend="onTouchEnd">
     <!-- ==================== 列表视图 ==================== -->
     <div class="view" if="{{ view === 'list' }}">
-      <text class="hTitle">LX音乐</text>
+      <div class="lBack" @click="handleBack">
+        <img class="pBackIc" src="/common/ic_back.png" />
+      </div>
+      <text class="hTitle">本地歌曲</text>
       <div class="chip {{ link === 1 ? 'chipOn' : '' }}">
         <div class="dot {{ link === 1 ? 'dotOn' : '' }}"></div>
         <text class="chipT {{ link === 1 ? 'chipTOn' : '' }}">{{ linkText }}</text>
@@ -21,7 +26,8 @@
         <text class="xSub">正在接收 {{ transfer.receivedText }} / {{ transfer.sizeText }}</text>
       </div>
 
-      <list class="list" style="top: {{ listTop }}px; height: {{ listH }}px" bounces="true">
+      <list class="list" style="top: {{ listTop }}px; height: {{ listH }}px" bounces="true"
+        @touchstart="onTouchStart" @touchmove="onTouchMove" @touchend="onTouchEnd">
         <list-item type="song" class="row" for="{{ songs }}" @click="playItem($item)">
           <div class="rowHit" @click="playItem($item)">
             <div class="rowMain">
@@ -78,53 +84,221 @@
       </div>
     </div>
 
-    <!-- ==================== 播放视图 ==================== -->
+    <!-- ==================== 直连下载视图（手表自己拉直链分段下载，全屏进度） ==================== -->
+    <div class="view" if="{{ view === 'dl' }}">
+      <div class="sHead">
+        <div class="sDot"></div>
+        <text class="sHeadT">直连下载中</text>
+      </div>
+
+      <text class="sPct">{{ dlPctText }}</text>
+
+      <text class="sName">{{ dlName }}</text>
+      <text class="sSinger">{{ dlSinger }}</text>
+
+      <div class="sBar"><div class="sBarIn" style="width: {{ dlBarW }}px"></div></div>
+      <text class="sInfo">{{ dlInfo }}</text>
+      <text class="sChunk">{{ dlNote }}</text>
+
+      <div class="sTip">
+        <text class="sTipT">屏幕保持常亮</text>
+        <text class="sTipS">{{ dlTip }}</text>
+      </div>
+
+      <div class="sCancel" @click="cancelDirect">
+        <text class="sCancelT">取消下载</text>
+      </div>
+    </div>
+
+    <!-- ==================== 播放视图（首页，仿网易云音乐手表端） ==================== -->
     <div class="view" if="{{ view === 'player' }}">
-      <div class="pBack" @click="backToList">
+      <img class="pBg" if="{{ bgUri }}" src="{{ bgUri }}" />
+      <div class="pScrim"></div>
+
+      <!-- 顶部：歌名 + 歌手 + 灰色提示（点一下切歌词本） -->
+      <div class="nHead" if="{{ !lyricOn }}" @click="toggleLyric">
+        <text class="nTitle">{{ hasNow ? nowTitle : 'LX 音乐' }}</text>
+        <text class="nSinger">{{ hasNow ? nowSinger : '点播放键播放本地歌曲' }}</text>
+        <text class="nHint">点击歌曲名称可进入歌词页</text>
+      </div>
+
+      <!-- 专辑封面大图：占据原「上一首 / 播放键 / 下一首」的中间位置 -->
+      <div class="nArt" if="{{ !lyricOn }}">
+        <img class="nArtPh" src="/common/ic_note.png" />
+        <img class="nArtImg" if="{{ coverUri }}" src="{{ coverUri }}" />
+      </div>
+
+      <!-- 歌词本（点顶部标题或此处回封面） -->
+      <div class="lyHead" if="{{ lyricOn }}" @click="toggleLyric">
+        <div class="lyCoverBox">
+          <img class="lyCover" src="/common/ic_note.png" />
+          <img class="lyCoverOn" if="{{ coverUri }}" src="{{ coverUri }}" />
+        </div>
+        <div class="lyHeadTxt">
+          <text class="lyTitle">{{ nowTitle }}</text>
+          <text class="lySinger">{{ nowSinger }}</text>
+        </div>
+      </div>
+
+      <div class="lyStage" if="{{ lyricOn }}">
+        <text class="lyEmpty" if="{{ lyEmpty }}">{{ lyEmptyText }}</text>
+        <text class="lyRow {{ $item.cls }}" for="{{ lyRows }}" tid="k"
+          style="left: {{ $item.l }}px; top: {{ $item.t }}px; width: {{ $item.w }}px; height: {{ $item.h }}px; line-height: {{ $item.h }}px; font-size: {{ $item.fs }}px;">{{ $item.text }}</text>
+        <!-- 逐字高亮：只改这一层的裁剪宽度，文字与底行完全重叠 -->
+        <div class="lyInk" if="{{ inkW > 0 }}" style="left: {{ inkLeft }}px; top: {{ inkTop }}px; width: {{ inkW }}px;">
+          <text class="lyInkT" style="width: {{ lyW }}px; font-size: {{ inkFont }}px;">{{ inkText }}</text>
+        </div>
+      </div>
+      <img class="lyFadeTop" if="{{ lyricOn }}" src="/common/ly_fade_top.png" />
+      <img class="lyFadeBot" if="{{ lyricOn }}" src="/common/ly_fade_bot.png" />
+
+      <!-- 播放进度（细条 + 时间，位置保持不变） -->
+      <div class="pBar nBar">
+        <div class="pBarIn nBarIn" style="width: {{ pctW }}px"></div>
+      </div>
+      <text class="pCur nCur">{{ curText }}</text>
+      <text class="pDur nDur">{{ durText }}</text>
+
+      <!-- 进度条下方：上一首 / 播放暂停 / 下一首（原居中位置已换成专辑封面） -->
+      <div class="nCtrl" if="{{ !lyricOn }}">
+        <div class="nSide" @click="prev">
+          <img class="nSideIc" src="/common/ic_prev.png" />
+        </div>
+        <div class="nRing" @click="toggle">
+          <img class="nPlayIc" if="{{ playing }}" src="/common/ic_pause.png" />
+          <img class="nPlayIc" if="{{ !playing }}" src="/common/ic_play.png" />
+        </div>
+        <div class="nSide" @click="next">
+          <img class="nSideIc" src="/common/ic_next.png" />
+        </div>
+      </div>
+
+      <!-- 底部三键：我喜欢 / 音量 / 全部歌单（随控制键一起下移） -->
+      <div class="nBottom">
+        <div class="nBotBtn" @click="toggleFav">
+          <img class="nBotIc" if="{{ isFav }}" src="/common/ic_heart.png" />
+          <img class="nBotIc" if="{{ !isFav }}" src="/common/ic_heart_o.png" />
+        </div>
+        <div class="nBotBtn" @click="openVolume">
+          <img class="nBotIc" src="/common/ic_vol.png" />
+        </div>
+        <div class="nBotBtn" @click="openMenu">
+          <img class="nBotIc" src="/common/ic_grid.png" />
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 全部歌单（二级菜单，仿网易云） ==================== -->
+    <div class="view" if="{{ view === 'menu' }}">
+      <text class="mTitle">全部歌单</text>
+      <div class="mList">
+        <div class="mRow" @click="goView('search')">
+          <img class="mIc" src="/common/ic_m_search.png" />
+          <text class="mLabel">搜索音乐</text>
+          <img class="mChev" src="/common/ic_chev.png" />
+        </div>
+        <div class="mRow" @click="goView('player')">
+          <img class="mIc" src="/common/ic_m_play.png" />
+          <text class="mLabel">正在播放</text>
+          <img class="mChev" src="/common/ic_chev.png" />
+        </div>
+        <div class="mRow" @click="goView('list')">
+          <img class="mIc" src="/common/ic_m_local.png" />
+          <text class="mLabel">本地歌曲</text>
+          <img class="mChev" src="/common/ic_chev.png" />
+        </div>
+        <div class="mRow" @click="goView('fav')">
+          <img class="mIc" src="/common/ic_m_heart.png" />
+          <text class="mLabel">我喜欢</text>
+          <img class="mChev" src="/common/ic_chev.png" />
+        </div>
+        <div class="mRow" if="{{ hasNow }}" @click="removeNow">
+          <img class="mIc" src="/common/ic_m_del.png" />
+          <text class="mLabel">删除当前歌曲</text>
+          <img class="mChev" src="/common/ic_chev.png" />
+        </div>
+      </div>
+      <text class="mVer">{{ ver }}</text>
+    </div>
+
+    <!-- ==================== 我喜欢（手机端「我的收藏」：点整行实时播放，右侧 ↓ 下载到手表本地） ==================== -->
+    <div class="view" if="{{ view === 'fav' }}">
+      <div class="lBack" @click="handleBack">
         <img class="pBackIc" src="/common/ic_back.png" />
-        <text class="pBackT">列表</text>
       </div>
-      <div class="pVol" @click="openVolume">
-        <text class="pVolT">音量</text>
-      </div>
-      <div class="pDiagBtn" @click="runDiag('')">
-        <text class="pVolT">诊断</text>
-      </div>
-      <div class="pDel" @click="removeNow">
-        <img class="pDelIc" src="/common/ic_del.png" />
-      </div>
+      <text class="hTitle">我喜欢</text>
+      <text class="loveTip" if="{{ loveTip }}">{{ loveTip }}</text>
+      <list class="list" style="top: 92px; height: 410px" bounces="true"
+        @touchstart="onTouchStart" @touchmove="onTouchMove" @touchend="onTouchEnd">
+        <list-item type="love" class="row" for="{{ loveSongs }}" @click="playLove($item)">
+          <div class="rowHit" @click="playLove($item)">
+            <div class="rowMain">
+              <text class="rowT">{{ $item.title }}</text>
+              <text class="rowS">{{ $item.sub }}</text>
+            </div>
+            <div class="dlBtn" @click="dlLove($item)">
+              <img class="dlIc" if="{{ $item.done }}" src="/common/ic_done.png" />
+              <img class="dlIc" if="{{ !$item.done }}" src="/common/ic_dl.png" />
+            </div>
+          </div>
+        </list-item>
+        <list-item type="empty" class="empty" if="{{ loveSongs.length === 0 }}">
+          <img class="emIc" src="/common/ic_heart_o.png" />
+          <text class="emT">还没有喜欢的歌</text>
+          <text class="emS">在手机端 LX音乐 里收藏（♡）歌曲</text>
+          <text class="emS">连上手表后这里就能看到</text>
+        </list-item>
+        <list-item type="pad" class="pad" style="height: 24px"></list-item>
+      </list>
+    </div>
 
-      <div class="disc {{ playing ? 'discOn' : '' }}">
-        <img class="note" src="/common/ic_note.png" />
+    <!-- ==================== 搜索音乐（手表输入关键字 → 手机端同一套 search() 搜全部音源；点行实时播放，行尾 ↓ 直连下载） ==================== -->
+    <div class="view" if="{{ view === 'search' }}">
+      <div class="lBack" @click="handleBack">
+        <img class="pBackIc" src="/common/ic_back.png" />
       </div>
-
-      <text class="pTitle">{{ nowTitle }}</text>
-      <text class="pSinger">{{ nowSinger }}</text>
-
-      <div class="pBar">
-        <div class="pBarIn" style="width: {{ pctW }}px"></div>
-      </div>
-      <text class="pCur">{{ curText }}</text>
-      <text class="pDur">{{ durText }}</text>
-
-      <div class="ctrl">
-        <div class="btnS" @click="prev">
-          <img class="cIc" src="/common/ic_prev.png" />
+      <text class="hTitle">搜索音乐</text>
+      <div class="srBox {{ kbOn ? 'srBoxOn' : '' }}" @click="openKb">
+        <img class="srIc" src="/common/ic_m_search.png" />
+        <text class="srKw" if="{{ searchInput }}">{{ searchInput }}</text>
+        <text class="srPh" if="{{ !searchInput }}">点这里输入歌名 / 歌手</text>
+        <div class="srClear" if="{{ searchInput }}" @click="clearSearch">
+          <text class="srClearT">×</text>
         </div>
-        <div class="btnB" @click="toggle">
-          <img class="cIcL" if="{{ playing }}" src="/common/ic_pause.png" />
-          <img class="cIcL" if="{{ !playing }}" src="/common/ic_play.png" />
-        </div>
-        <div class="btnS" @click="next">
-          <img class="cIc" src="/common/ic_next.png" />
-        </div>
       </div>
-
+      <text class="srTip" if="{{ searchTip }}">{{ searchTip }}</text>
+      <list class="list" style="top: 178px; height: 300px" bounces="true" if="{{ !kbOn }}"
+        @touchstart="onTouchStart" @touchmove="onTouchMove" @touchend="onTouchEnd">
+        <list-item type="search" class="row" for="{{ searchSongs }}" @click="playSearch($item)">
+          <div class="rowHit" @click="playSearch($item)">
+            <div class="rowMain">
+              <text class="rowT">{{ $item.title }}</text>
+              <text class="rowS">{{ $item.sub }}</text>
+            </div>
+            <div class="dlBtn" @click="dlLove($item)">
+              <img class="dlIc" if="{{ $item.done }}" src="/common/ic_done.png" />
+              <img class="dlIc" if="{{ !$item.done }}" src="/common/ic_dl.png" />
+            </div>
+          </div>
+        </list-item>
+        <list-item type="more" class="moreRow" if="{{ searchHasMore }}" @click="loadMoreSearch">
+          <text class="moreT">{{ searchBusy ? '正在加载更多…' : '加载更多' }}</text>
+        </list-item>
+        <list-item type="empty" class="empty" if="{{ searchSongs.length === 0 }}">
+          <img class="emIc" src="/common/ic_m_search.png" />
+          <text class="emT">{{ searchInput ? '没有找到相关歌曲' : '搜一首歌' }}</text>
+          <text class="emS">{{ searchInput ? '换个歌名或歌手再搜搜' : '点上面的输入框，输入歌名或歌手' }}</text>
+          <text class="emS" if="{{ !searchInput }}">和手机端 LX音乐 用的是同一套搜索</text>
+        </list-item>
+        <list-item type="pad" class="pad" style="height: 24px"></list-item>
+      </list>
+      <input-method hide="{{ !kbOn }}" vibratemode="short"
+        @complete="onSearchInput" @delete="onSearchDel"></input-method>
     </div>
 
     <!-- ==================== 音量视图 ==================== -->
     <div class="view" if="{{ view === 'volume' }}">
-      <div class="pBack" @click="closeVolume">
+      <div class="pBack" @click="handleBack">
         <img class="pBackIc" src="/common/ic_back.png" />
         <text class="pBackT">播放</text>
       </div>
@@ -142,6 +316,23 @@
         </div>
       </div>
       <text class="vHint">与手表系统媒体音量同步</text>
+    </div>
+
+    <!-- ==================== 删除确认（手滑点删不掉歌） ==================== -->
+    <div class="confirmMask" if="{{ delConfirm }}">
+      <div class="confirmCard">
+        <text class="confirmT">从手表删除这首歌？</text>
+        <text class="confirmS">{{ nowTitle }}</text>
+        <text class="confirmS2">删除后需要手机重新发送</text>
+        <div class="confirmRow">
+          <div class="confirmBtn" @click="cancelDel">
+            <text class="confirmBtnT">取消</text>
+          </div>
+          <div class="confirmBtn confirmBtnDel" @click="confirmDel">
+            <text class="confirmBtnT confirmBtnTDel">删除</text>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- ==================== 诊断浮层（任何视图都能弹出） ==================== -->
@@ -168,13 +359,23 @@
 }
 
 /* ---------- 列表视图 ---------- */
+/* 二级页面左上角返回箭头 */
+.lBack {
+  position: absolute;
+  left: 16px;
+  top: 34px;
+  width: 38px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+}
 .hTitle {
   position: absolute;
-  left: 26px;
+  left: 56px;
   top: 34px;
   height: 36px;
   line-height: 36px;
-  font-size: 26px;
+  font-size: 25px;
   font-weight: 700;
   color: #FFFFFF;
 }
@@ -200,7 +401,7 @@
   background-color: #6B7280;
 }
 .dotOn {
-  background-color: #34D399;
+  background-color: #4DAF7C;
 }
 .chipT {
   margin-left: 6px;
@@ -220,6 +421,7 @@
   border-radius: 24px;
   background-color: #1A2030;
   padding: 14px 18px 0px 18px;
+  flex-direction: column;
 }
 .xRow {
   width: 356px;
@@ -242,7 +444,7 @@
   height: 28px;
   line-height: 28px;
   font-size: 15px;
-  color: #8FB0FF;
+  color: #8ED6B2;
   text-align: right;
 }
 .bar {
@@ -256,7 +458,7 @@
 .barIn {
   height: 8px;
   border-radius: 4px;
-  background-color: #6E9BFF;
+  background-color: #4DAF7C;
 }
 .xSub {
   margin-top: 8px;
@@ -269,7 +471,7 @@
 
 .hDiag {
   position: absolute;
-  left: 140px;
+  right: 116px;
   top: 36px;
   height: 32px;
   padding-left: 14px;
@@ -285,7 +487,7 @@
 }
 .hVer {
   position: absolute;
-  left: 26px;
+  left: 56px;
   top: 68px;
   font-size: 12px;
   color: #5C6577;
@@ -342,6 +544,116 @@
   width: 26px;
   height: 26px;
   margin-left: 14px;
+}
+/* 我喜欢：手机端收藏提示（小字，位于标题下） */
+.loveTip {
+  position: absolute;
+  left: 58px;
+  top: 69px;
+  width: 340px;
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  color: #7E889C;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+/* 我喜欢：行尾的下载按钮（占原来播放三角形的位置） */
+.dlBtn {
+  width: 46px;
+  height: 52px;
+  margin-left: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.dlIc {
+  width: 28px;
+  height: 28px;
+}
+
+/* ---------- 搜索音乐 ---------- */
+/* 关键字输入框：点一下弹出底部输入法（Vela_input_method 拓展组件） */
+.srBox {
+  position: absolute;
+  left: 20px;
+  top: 88px;
+  width: 392px;
+  height: 56px;
+  border-radius: 28px;
+  background-color: #1A1F2C;
+  border: 2px solid #2A3142;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 16px;
+  padding-right: 10px;
+}
+.srBoxOn {
+  border: 2px solid #4DAF7C;
+  background-color: #14261F;
+}
+.srIc {
+  width: 26px;
+  height: 26px;
+  margin-right: 10px;
+}
+.srKw {
+  width: 258px;
+  height: 38px;
+  line-height: 38px;
+  font-size: 19px;
+  color: #FFFFFF;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.srPh {
+  width: 258px;
+  height: 38px;
+  line-height: 38px;
+  font-size: 17px;
+  color: #6F7A8E;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.srClear {
+  width: 44px;
+  height: 40px;
+  border-radius: 20px;
+  background-color: #2A3142;
+  align-items: center;
+  justify-content: center;
+}
+.srClearT {
+  font-size: 24px;
+  color: #C9D1E0;
+  height: 34px;
+  line-height: 30px;
+}
+.srTip {
+  position: absolute;
+  left: 30px;
+  top: 150px;
+  width: 372px;
+  height: 22px;
+  line-height: 22px;
+  font-size: 13px;
+  color: #7E889C;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.moreRow {
+  width: 396px;
+  height: 56px;
+  margin-bottom: 10px;
+  border-radius: 22px;
+  background-color: #141A26;
+  align-items: center;
+  justify-content: center;
+}
+.moreT {
+  font-size: 16px;
+  color: #8ED6B2;
+  height: 30px;
+  line-height: 30px;
 }
 
 .empty {
@@ -412,7 +724,7 @@
   height: 18px;
   line-height: 18px;
   font-size: 12px;
-  color: #8FB0FF;
+  color: #8ED6B2;
 }
 
 /* ---------- 同步视图 ---------- */
@@ -428,7 +740,7 @@
   width: 10px;
   height: 10px;
   border-radius: 5px;
-  background-color: #34D399;
+  background-color: #4DAF7C;
 }
 .sHeadT {
   margin-left: 8px;
@@ -489,7 +801,7 @@
 .sBarIn {
   height: 10px;
   border-radius: 5px;
-  background-color: #6E9BFF;
+  background-color: #4DAF7C;
 }
 .sInfo {
   position: absolute;
@@ -521,11 +833,12 @@
   background-color: #141A26;
   align-items: center;
   justify-content: center;
+  flex-direction: column;
 }
 .sTipT {
   font-size: 17px;
   font-weight: 700;
-  color: #8FB0FF;
+  color: #8ED6B2;
 }
 .sTipS {
   margin-top: 6px;
@@ -539,14 +852,14 @@
   width: 392px;
   height: 58px;
   border-radius: 29px;
-  background-color: #2B1A1E;
+  background-color: #1A1F2C;
   align-items: center;
   justify-content: center;
 }
 .sCancelT {
   font-size: 18px;
   font-weight: 700;
-  color: #FF8B8B;
+  color: #B9C6E8;
 }
 
 /* ---------- 播放视图 ---------- */
@@ -644,7 +957,7 @@
 .pBarIn {
   height: 8px;
   border-radius: 4px;
-  background-color: #6E9BFF;
+  background-color: #4DAF7C;
 }
 .pCur {
   position: absolute;
@@ -697,6 +1010,72 @@
   align-items: center;
   justify-content: center;
 }
+/* ---------- 删除确认 ---------- */
+.confirmMask {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 432px;
+  height: 514px;
+  background-color: rgba(0, 0, 0, 0.62);
+  align-items: center;
+  justify-content: center;
+}
+.confirmCard {
+  width: 300px;
+  padding: 20px 18px 16px 18px;
+  border-radius: 20px;
+  background-color: #151A28;
+  border: 1px solid #2A3450;
+  align-items: center;
+  flex-direction: column;
+}
+.confirmT {
+  font-size: 17px;
+  color: #FFFFFF;
+  text-align: center;
+}
+.confirmS {
+  margin-top: 10px;
+  width: 264px;
+  font-size: 14px;
+  color: #9FB2D8;
+  text-align: center;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+.confirmS2 {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #64708C;
+  text-align: center;
+}
+.confirmRow {
+  margin-top: 18px;
+  flex-direction: row;
+  justify-content: center;
+}
+.confirmBtn {
+  width: 118px;
+  height: 44px;
+  margin-left: 7px;
+  margin-right: 7px;
+  border-radius: 22px;
+  background-color: #232B3D;
+  align-items: center;
+  justify-content: center;
+}
+.confirmBtnDel {
+  background-color: #E5484D;
+}
+.confirmBtnT {
+  font-size: 15px;
+  color: #D7E2F5;
+}
+.confirmBtnTDel {
+  color: #FFFFFF;
+}
+
 .diag {
   position: absolute;
   left: 12px;
@@ -706,6 +1085,7 @@
   border-radius: 16px;
   background-color: #0E1220;
   border: 1px solid #2A3450;
+  flex-direction: column;
 }
 .diagT {
   width: 384px;
@@ -717,6 +1097,229 @@
   margin-top: 8px;
   font-size: 12px;
   color: #6E7A99;
+}
+
+/* ---------- 首页播放视图（仿网易云音乐手表端） ---------- */
+.nHead {
+  position: absolute;
+  left: 24px;
+  top: 26px;
+  width: 384px;
+  height: 84px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+}
+.nTitle {
+  width: 376px;
+  height: 34px;
+  line-height: 34px;
+  font-size: 25px;
+  font-weight: 700;
+  color: #FFFFFF;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.nSinger {
+  margin-top: 2px;
+  width: 376px;
+  height: 22px;
+  line-height: 22px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.66);
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+/* 歌曲名下方的灰色操作提示 */
+.nHint {
+  margin-top: 4px;
+  width: 376px;
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  color: #9AA3B2;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+/* 专辑封面大图：原「上一首 / 播放键 / 下一首」所在的居中位置。
+   不用父容器 overflow:hidden 裁剪（Vela 上会把子图裁没），圆角直接给 img 自己；
+   音符占位图垫在底下，封面没加载出来时也不会是空圆。 */
+.nArt {
+  position: absolute;
+  left: 134px;
+  top: 112px;
+  width: 164px;
+  height: 164px;
+  border-radius: 82px;
+  background-color: #1A1F2C;
+  align-items: center;
+  justify-content: center;
+}
+.nArtImg {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 164px;
+  height: 164px;
+  border-radius: 82px;
+}
+.nArtPh {
+  width: 76px;
+  height: 76px;
+  opacity: 0.6;
+}
+/* 控制键：进度条（top 360、时间 370~388）下方；屏幕可视底边约 470px，控制键与底部三键要挤进 388~470 */
+.nCtrl {
+  position: absolute;
+  left: 0px;
+  top: 388px;
+  width: 432px;
+  height: 46px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.nSide {
+  width: 52px;
+  height: 46px;
+  margin-left: 26px;
+  margin-right: 26px;
+  align-items: center;
+  justify-content: center;
+}
+.nSideIc {
+  width: 30px;
+  height: 30px;
+  opacity: 0.95;
+}
+.nRing {
+  width: 46px;
+  height: 46px;
+  border-radius: 23px;
+  border: 3px solid #4DAF7C;
+  background-color: rgba(77, 175, 124, 0.16);
+  align-items: center;
+  justify-content: center;
+}
+.nPlayIc {
+  width: 22px;
+  height: 22px;
+}
+.nBar {
+  top: 360px;
+  left: 28px;
+  width: 376px;
+  height: 5px;
+  border-radius: 3px;
+}
+.nBarIn {
+  height: 5px;
+  border-radius: 3px;
+  background-color: #4DAF7C;
+}
+.nCur {
+  top: 370px;
+  left: 28px;
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+}
+.nDur {
+  top: 370px;
+  left: 298px;
+  width: 106px;
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+  text-align: right;
+}
+.nBottom {
+  position: absolute;
+  left: 0px;
+  top: 434px;
+  width: 432px;
+  height: 40px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.nBotBtn {
+  width: 72px;
+  height: 36px;
+  margin-left: 16px;
+  margin-right: 16px;
+  align-items: center;
+  justify-content: center;
+}
+.nBotIc {
+  width: 26px;
+  height: 26px;
+}
+
+/* ---------- 全部歌单（二级菜单） ---------- */
+.mTitle {
+  position: absolute;
+  left: 0px;
+  top: 30px;
+  width: 432px;
+  height: 40px;
+  line-height: 40px;
+  font-size: 26px;
+  font-weight: 700;
+  color: #4DAF7C;
+  text-align: center;
+}
+.mList {
+  position: absolute;
+  left: 22px;
+  top: 92px;
+  width: 388px;
+  flex-direction: column;
+}
+.mRow {
+  width: 388px;
+  height: 72px;
+  margin-bottom: 10px;
+  border-radius: 24px;
+  background-color: rgba(24, 28, 42, 0.82);
+  flex-direction: row;
+  align-items: center;
+  padding-left: 18px;
+  padding-right: 20px;
+}
+.mIc {
+  width: 52px;
+  height: 52px;
+}
+.mLabel {
+  margin-left: 18px;
+  width: 236px;
+  height: 40px;
+  line-height: 40px;
+  font-size: 22px;
+  color: #FFFFFF;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.mChev {
+  width: 24px;
+  height: 24px;
+}
+.mVer {
+  position: absolute;
+  left: 0px;
+  top: 494px;
+  width: 432px;
+  height: 16px;
+  line-height: 16px;
+  font-size: 11px;
+  color: #4E5668;
+  text-align: center;
 }
 
 /* ---------- 音量视图 ---------- */
@@ -758,7 +1361,7 @@
 .vBarIn {
   height: 14px;
   border-radius: 7px;
-  background-color: #6E9BFF;
+  background-color: #4DAF7C;
 }
 .vBtns {
   position: absolute;
@@ -834,16 +1437,186 @@
   width: 32px;
   height: 32px;
 }
+/* ==================== 封面 / 歌词（模糊背景层） ==================== */
+.pBg {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 432px;
+  height: 514px;
+}
+/* 背景已经压暗过一半，再压一道：白字在明亮的专辑图上才稳 */
+.pScrim {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 432px;
+  height: 514px;
+  background-color: rgba(8, 10, 18, 0.55);
+}
+.pMode {
+  position: absolute;
+  left: 164px;
+  top: 34px;
+  height: 40px;
+  padding-left: 12px;
+  padding-right: 12px;
+  border-radius: 20px;
+  background-color: #1A1F2C;
+  align-items: center;
+  justify-content: center;
+}
+.pModeT {
+  font-size: 15px;
+  color: #B9C6E8;
+}
+.coverBig {
+  width: 150px;
+  height: 150px;
+  border-radius: 42px;
+}
+.lyHead {
+  position: absolute;
+  left: 26px;
+  top: 88px;
+  width: 380px;
+  height: 62px;
+  flex-direction: row;
+  align-items: center;
+}
+.lyCoverBox {
+  width: 60px;
+  height: 60px;
+}
+.lyCover {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+}
+.lyCoverOn {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+}
+.lyHeadTxt {
+  margin-left: 12px;
+  width: 300px;
+  height: 56px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+.lyTitle {
+  width: 300px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 19px;
+  font-weight: 700;
+  color: #FFFFFF;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.lySinger {
+  width: 300px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.6);
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.lyStage {
+  position: absolute;
+  left: 30px;
+  top: 150px;
+  width: 372px;
+  height: 132px;
+  overflow: hidden;
+}
+.lyRow {
+  position: absolute;
+  text-align: center;
+  lines: 1;
+}
+.lyCur {
+  color: rgba(255, 255, 255, 0.78);
+}
+.lyPast {
+  color: rgba(255, 255, 255, 0.55);
+}
+.lyFar {
+  color: rgba(255, 255, 255, 0.3);
+}
+.lyPlain {
+  color: rgba(255, 255, 255, 0.82);
+}
+.lyEmpty {
+  position: absolute;
+  left: 0px;
+  top: 52px;
+  width: 372px;
+  text-align: center;
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.5);
+}
+/* 逐字层：只裁剪宽度，文字与底行同一套排版，字位置永远对齐 */
+.lyInk {
+  position: absolute;
+  overflow: hidden;
+}
+.lyInkT {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  height: 27px;
+  line-height: 27px;
+  text-align: center;
+  color: #FFFFFF;
+}
+.lyFadeTop {
+  position: absolute;
+  left: 0px;
+  top: 150px;
+  width: 432px;
+  height: 20px;
+}
+.lyFadeBot {
+  position: absolute;
+  left: 0px;
+  top: 262px;
+  width: 432px;
+  height: 20px;
+}
 </style>
 
 <script>
 import audio from '@system.audio'
 import prompt from '@system.prompt'
+import router from '@system.router'
 import volume from '@system.volume'
-import { getInfo as fsGetInfo, copy as fsCopy, deleteFile as fsDeleteFile, access as fsAccess } from '../../utils/fs'
+import { getInfo as fsGetInfo, copy as fsCopy, deleteFile as fsDeleteFile, access as fsAccess, readText as fsReadText, writeText as fsWriteText } from '../../utils/fs'
 import { invoke } from '../../utils/api.js'
-import { init, subscribe, getState, removeSong, abortCurrent } from '../../utils/receiver.js'
-import { formatSize, formatTime } from '../../utils/protocol.js'
+import { init, subscribe, getState, getTransferState, getLastBreak, removeSong, abortCurrent } from '../../utils/receiver.js'
+import * as online from '../../utils/online.js'
+import direct from '../../utils/dl.js'
+import { formatSize, formatTime, coverUri, bgUri, lyricUri, MUSIC_DIR } from '../../utils/protocol.js'
+import { resolveBack, isBackSwipe } from '../../utils/back.js'
+import { parseLrc, indexAt, lineProgress, lyricClockMs } from '../../utils/lrc.js'
+import { METRICS, buildSheet, rowOfLine, windowFor, centerOffset, inkChars, inkWidth } from '../../utils/lyricLayout.js'
+
+// 歌词提前量（毫秒）：设备上报的播放位置（整秒跳变 + 250ms 轮询 + 音频管道延迟）
+// 比真实声音晚约半秒，歌词/逐字高亮提前这么多才不慢半拍。只影响歌词，不影响进度条与时间显示。
+const LYRIC_LEAD_MS = 500
+
+// 上次音量持久化位置（和歌库同目录）
+const VOLUME_URI = MUSIC_DIR + 'volume.txt'
+// 本地「我喜欢」收藏（离线可用，和歌库同目录）
+const FAV_URI = MUSIC_DIR + 'fav.json'
+// 手机端「我的收藏」上次拉到的列表（断线时也能看到）
+const LOVE_URI = MUSIC_DIR + 'love.json'
 
 /** @system.power 在部分固件上可能不存在，取不到就降级 */
 const loadPower = () => {
@@ -876,7 +1649,7 @@ const PROBE_URI = 'internal://files/lxmusic/_probe.mp3'
 
 export default {
   private: {
-    view: 'list',
+    view: 'player',
     link: 0,
     linkText: '等待手机',
     songs: [],
@@ -894,8 +1667,26 @@ export default {
     syncSeq: 0,
     syncTotal: 0,
     syncBarW: 3,
+    dlPctText: '…',
+    dlName: '',
+    dlSinger: '',
+    dlInfo: '正在向手机要下载地址…',
+    dlNote: '',
+    dlTip: '息屏会暂停下载，亮屏后自动从断点续传',
+    dlBarW: 3,
     hasNow: false,
     playing: false,
+    isFav: false,
+    loveSongs: [],
+    loveTip: '',
+    /* 搜索音乐（手表输入关键字，手机端用同一套 search() 搜全部音源） */
+    searchInput: '',
+    searchQ: '',
+    searchSongs: [],
+    searchTip: '',
+    searchBusy: false,
+    searchHasMore: false,
+    kbOn: false,
     nowId: '',
     nowTitle: '未在播放',
     nowSinger: '',
@@ -909,8 +1700,22 @@ export default {
     volText: '70%',
     volBigW: 0,
     diag: '',
+    delConfirm: false,
     diagShow: false,
-    ver: '1.0.0-beta.7'
+    /* 封面 / 歌词 */
+    lyricOn: false,
+    coverUri: '',
+    bgUri: '',
+    lyRows: [],
+    lyEmptyText: '',
+    lyEmpty: false,
+    inkW: 0,
+    inkText: '',
+    inkTop: 0,
+    inkLeft: 0,
+    inkFont: 19,
+    lyW: 372,
+    ver: '1.0.0-beta.20'
   },
 
   onInit() {
@@ -919,14 +1724,76 @@ export default {
     this._power = null
     this._bright = null
     this._wakeTimer = null
+    this._lastCur = -1
+    this._lastCurAt = 0
+    this._ended = false
     this._uri = ''
     this._err = 0
+    this._lrc = null
+    this._sheet = null
+    this._lrcIdx = -2
+    this._curRow = -1
+    this._inkChars = -1
+    this._win = null
+    this._clockAt = 0
     this.wantPlay = false
+    this._volReady = false
+    this._favSet = {}
+    this._viewBeforeSync = ''
+    this._hidden = false
+    // 用户用返回手势离开过同步页：这一轮传输不再自动把页面切回同步页
+    this._syncDismissed = false
+    // 手机端收藏（我喜欢）与实时播放的状态
+    this._loveItems = []
+    this._loveTotal = 0
+    this._loveBusy = false
+    this._loveErr = ''
+    this._loveAt = 0
+    this._linkPrev = 0
+    this._online = null
+    this._streamMode = false
+    this._urlRetry = 0
+    this._urlBusy = false
+    this._metaAt = 0
+    this._lrcOnlineFor = ''
+    this._dlSid = ''
+    this._dlAt = 0
+    this._dlRunning = false
+    // 手机主动推来的直链任务（online_dl_push）时间戳；同一任务只受理一次
+    this._dlPushAt = 0
+    // 兜底重取直链只自动试一次，防止「直连失败 → 让手机重发直链 → 又失败」循环
+    this._dlFallbackSid = ''
+    this._dlFallbackAt = 0
+    this._viewBeforeDl = ''
+    // 用户用返回手势离开过直连下载页：这一轮下载不再自动把页面切回下载页
+    this._dlDismissed = false
+    // 搜索音乐：手机端最近一次回包快照 / 输入防抖计时器 / 正在播放的列表来自「我喜欢」还是「搜索结果」
+    this._searchItems = []
+    this._searchErr = ''
+    this._searchAt = 0
+    this._searchTimer = null
+    this._onlineList = ''
+    this._playFrom = ''
+    // 路线 A（手表直连下载）的状态快照，由 dl.js 的 subscribe 推送；初始取一次，页面重建时接着显示进度
+    this._dl = null
     this.bindAudio()
     this.loadVolume()
+    this.loadFav()
+    this.loadLove()
+    try {
+      online.init()
+      this._onlineUnsub = online.subscribe((st) => this.onOnline(st))
+    } catch (e) {}
+    try {
+      direct.init()
+      this._dl = direct.getState()
+      this._dlUnsub = direct.subscribe((st) => this.onDirect(st))
+    } catch (e) {}
   },
 
   onShow() {
+    // 回到前台：允许再切到「同步中」视图（后台时不切，见 applyTransferOnly）
+    this._hidden = false
     try { init() } catch (e) {}
     if (!this._unsub) {
       this._unsub = subscribe((evt) => this.onEvent(evt))
@@ -938,14 +1805,50 @@ export default {
       if (this._unsub) this.applyState()
     }, 150)
     if (this.hasNow && !this._timer) this.startPolling()
+    // 回前台时如果正好停在「我喜欢」，顺手刷一下手机端收藏
+    if (this.view === 'fav') this.fetchLove()
+    if (this.view === 'search') {
+      // 搜索页：键盘被系统收掉过就别再留着，提示跟着连接状态刷新
+      this.kbOn = false
+      this.refreshSearchTip()
+    }
+    // 直连下载还在跑：息屏时系统把请求掐了/挂起了，亮屏回来叫醒它（盘上进度不动，接着下当前段），
+    // 并把全屏进度页重新拉到眼前（用户主动用返回手势离开过的除外）
+    if (this._dlRunning) {
+      this.applyDlFields(this._dl)
+      if (!this._dlDismissed && this.view !== 'dl') {
+        if (this.view !== 'sync') this._viewBeforeDl = this.view
+        this.view = 'dl'
+      }
+      this.refreshAwake()
+      try { direct.kick() } catch (e) {}
+    }
   },
 
   onHide() {
     // 退到后台就不再占着电源锁
     this.keepAwake(false)
+    this._hidden = true
+    // 搜索页的输入法键盘太占内存/动态视图，后台一律收起，回前台再点输入框弹出
+    if (this.kbOn) this.kbOn = false
+    // 后台时把「同步中」这个动态视图收掉（回到原来的页面）。
+    // 原因：Vela 在页面带着动态切出来的视图被系统回收时，on_ui_destroy 删视图会 data abort，
+    // 整机直接 panic 重启 —— 模拟器上「传输中把快应用关掉/系统收掉」稳定复现（1/3 概率），
+    // 收到静态视图后再关 4/4 次不崩。传输本身不受影响，回前台下一帧进度会自动切回同步视图。
+    if (this.view === 'sync') {
+      const back = this._viewBeforeSync
+      this._viewBeforeSync = ''
+      this.view = (back && back !== 'sync') ? back : (this.hasNow ? 'player' : 'list')
+    } else if (this.view === 'dl') {
+      // 同理：后台不挂着直连下载这个动态视图，回前台进度帧 / onShow 会自己切回来
+      const back = this._viewBeforeDl
+      this._viewBeforeDl = ''
+      this.view = (back && back !== 'dl' && back !== 'sync') ? back : (this.hasNow ? 'player' : 'list')
+    }
   },
 
   onDestroy() {
+    this._dead = true
     if (this._unsub) {
       try { this._unsub() } catch (e) {}
       this._unsub = null
@@ -956,7 +1859,113 @@ export default {
     }
     this.keepAwake(false)
     this.wantPlay = false
+    if (this._onlineUnsub) {
+      try { this._onlineUnsub() } catch (e) {}
+      this._onlineUnsub = null
+    }
+    if (this._dlUnsub) {
+      try { this._dlUnsub() } catch (e) {}
+      this._dlUnsub = null
+    }
+    if (this._searchTimer) {
+      clearTimeout(this._searchTimer)
+      this._searchTimer = null
+    }
     try { audio.stop() } catch (e) {}
+  },
+
+  /* ---------------- 返回：系统手势 / 返回键 / 页内返回按钮 ---------------- */
+
+  /**
+   * 系统返回（HyperOS / Vela 的右滑返回、返回键）走这里。
+   * 返回 true = 这次返回被应用吃掉（在应用内回上一级）；
+   * 返回 false = 已经在首页播放页，交给系统把快应用退回表盘 —— 和原生 App 的手感一致。
+   */
+  onBackPress() {
+    return this.handleBack()
+  },
+
+  /* 应用内兜底：右滑也当返回（系统手势没走到 onBackPress 的机型/场景照样能用）。
+     按下记起点，滑动记最后一点，抬起时算位移，判定见 utils/back.js 的 isBackSwipe。 */
+  onTouchStart(e) {
+    const t = (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0])
+    if (!t) { this._gsOn = false; return }
+    this._gsOn = true
+    this._gx = t.clientX
+    this._gy = t.clientY
+    this._glx = t.clientX
+    this._gly = t.clientY
+    this._gt = Date.now()
+  },
+
+  onTouchMove(e) {
+    if (!this._gsOn) return
+    const t = (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0])
+    if (!t) return
+    this._glx = t.clientX
+    this._gly = t.clientY
+  },
+
+  onTouchEnd(e) {
+    if (!this._gsOn) return
+    this._gsOn = false
+    // 有的固件 touchend 不带 changedTouches，用最后一次 touchmove 的坐标兜底
+    const t = (e && e.changedTouches && e.changedTouches[0]) || (e && e.touches && e.touches[0])
+    const x = t && typeof t.clientX === 'number' ? t.clientX : this._glx
+    const y = t && typeof t.clientY === 'number' ? t.clientY : this._gly
+    if (typeof x !== 'number' || typeof y !== 'number') return
+    const dx = x - this._gx
+    const dy = y - this._gy
+    if (!isBackSwipe(dx, dy, Date.now() - this._gt)) return
+    // 同一个手势可能被 list 和页面根节点各收到一次（事件冒泡），400ms 内只认一次，避免一次右滑退两级
+    const now = Date.now()
+    if (this._backAt && now - this._backAt < 400) return
+    this._backAt = now
+    this.handleBack()
+  },
+
+  /** 侧滑/返回键还有没有「上一级」可回 */
+  canBack() {
+    return this.backTarget().act !== 'exit'
+  },
+
+  /** 当前状态下的返回目标（纯函数在 utils/back.js，便于单测） */
+  backTarget() {
+    return resolveBack({
+      view: this.view,
+      lyricOn: this.lyricOn,
+      delConfirm: this.delConfirm,
+      diagShow: this.diagShow,
+      hasNow: this.hasNow,
+      viewBeforeSync: this._viewBeforeSync,
+      viewBeforeDl: this._viewBeforeDl,
+      kbOn: this.kbOn
+    })
+  },
+
+  /** 返回一级。返回 true = 自己处理了；false = 已在首页，交给系统 */
+  handleBack() {
+    const r = this.backTarget()
+    if (r.act === 'del') { this.delConfirm = false; return true }
+    if (r.act === 'diag') { this.diagShow = false; return true }
+    if (r.act === 'lyric') { this.lyricOn = false; return true }
+    if (r.act === 'kb') { this.kbOn = false; return true }
+    if (r.act === 'view') {
+      if (this.kbOn && r.view !== 'search') this.kbOn = false
+      if (r.dismissSync) {
+        // 只是离开同步页，传输继续在后台跑，不再自动把页面切回来
+        this._viewBeforeSync = ''
+        this._syncDismissed = true
+      }
+      if (r.dismissDl) {
+        // 只是离开直连下载页，下载继续，不再自动把页面切回来
+        this._viewBeforeDl = ''
+        this._dlDismissed = true
+      }
+      this.view = r.view
+      return true
+    }
+    return false
   },
 
   /* ---------------- 音频事件 ---------------- */
@@ -1007,6 +2016,8 @@ export default {
   /** error 事件只是线索，真正判定看 currentTime 有没有推进 */
   onAudioError() {
     if (!this.wantPlay) return
+    // 实时播放：直链过期/防盗链被拒（403）时同一个地址重试多少次都没用，连续出错就向手机要新直链
+    if (this._streamMode && (this._err || 0) >= 2 && this.refreshStreamUrl()) return
     if ((this._err || 0) > 3) {
       this.failPlay()
       return
@@ -1023,6 +2034,11 @@ export default {
   failPlay() {
     this.wantPlay = false
     this.playing = false
+    if (this._streamMode) {
+      // 实时播放失败：多半是手表没联网 / 直链拿不到，不弹本地诊断（诊断读的是本地文件）
+      try { prompt.showToast({ message: '实时播放失败（手表可能连不上网），可点 ↓ 下载到手表', duration: 2600 }) } catch (e) {}
+      return
+    }
     prompt.showToast({ message: '播放失败，已打开诊断', duration: 2600 })
     this.runDiag(this._uri)
   },
@@ -1065,6 +2081,8 @@ export default {
       return
     }
     if (attempt >= 1) {
+      // 实时播放：起播反复失败时直链多半已经失效，先自动向手机重取一次再判失败
+      if (this.refreshStreamUrl()) return
       this.failPlay()
       return
     }
@@ -1072,6 +2090,37 @@ export default {
     try { audio.currentTime = 0 } catch (e) {}
     setTimeout(() => { this.startAudio() }, 150)
     setTimeout(() => { this.verifyPlayback(attempt + 1) }, 1500)
+  },
+
+  /**
+   * ② 实时播放直链过期/被拒：重向手机要一次新直链再起播。
+   * 每首歌只自动重取一次（_urlRetry），返回 true 表示已经发起重取、调用方别再报失败。
+   */
+  refreshStreamUrl() {
+    if (!this._streamMode || !this._online) return false
+    if (this._urlRetry >= 1 || this._urlBusy) return false
+    if (this.link !== 1) return false
+    const want = this._online
+    this._urlRetry = (this._urlRetry || 0) + 1
+    this._urlBusy = true
+    online.getUrl(want, (url, err, meta) => {
+      this._urlBusy = false
+      if (this._dead || this._online !== want) return
+      if (!url) {
+        if (this.wantPlay) this.failPlay()
+        return
+      }
+      if (!this.wantPlay) return
+      this._err = 0
+      this._uri = url
+      try { audio.stop() } catch (e) {}
+      try { audio.src = url } catch (e) {}
+      try { audio.currentTime = 0 } catch (e) {}
+      if (meta) this.applyStreamAssets(meta)
+      this.startAudio()
+      setTimeout(() => { this.verifyPlayback(0) }, 1500)
+    })
+    return true
   },
 
   /** 把库里记录的 uri 统一成 @system.audio 能读的绝对 uri */
@@ -1114,13 +2163,23 @@ export default {
     const target = uri || this._uri || ''
     this.wantPlay = false
     this.diagShow = true
-    const names = ['①歌曲文件', '②音频属性', '③系统音量', '④内置音', '⑤本地路径']
-    const out = ['', '', '', '', '']
+    const names = ['①歌曲文件', '②音频属性', '③系统音量', '④内置音', '⑤本地路径', '⑥上次传输']
+    const out = ['', '', '', '', '', '']
     const paint = () => {
       const lines = []
-      for (let i = 0; i < 5; i++) lines.push(names[i] + '：' + (out[i] || '等待…'))
+      for (let i = 0; i < names.length; i++) lines.push(names[i] + '：' + (out[i] || '等待…'))
       this.diag = lines.join('\n')
     }
+    // ⑥ 上次传输如果没跑完（快应用被系统杀掉/闪退），这里能把断点位置显示出来
+    try {
+      const brk = getLastBreak()
+      if (brk && brk.total > 0) {
+        const pct = Math.min(100, Math.floor((brk.seq || 0) * 100 / brk.total))
+        out[5] = '断在第' + (brk.seq || 0) + '/' + brk.total + '块(' + pct + '%)'
+      } else {
+        out[5] = '无中断记录'
+      }
+    } catch (e) { out[5] = '无记录' }
     const set = (i, txt) => { if (out[i]) return; out[i] = txt; paint() }
     const guard = (i, txt, ms) => setTimeout(() => set(i, txt), ms || 3000)
     paint()
@@ -1206,7 +2265,7 @@ export default {
   },
 
   onEvent(evt) {
-    if (!evt) return
+    if (!evt || this._dead) return
     if (evt.type === 'aborted') {
       try { prompt.showToast({ message: '同步已中断', duration: 1600 }) } catch (e) {}
     }
@@ -1214,7 +2273,74 @@ export default {
       const it = evt.item || {}
       prompt.showToast({ message: '《' + (it.name || '歌曲') + '》已保存到手表', duration: 2200 })
     }
+    // 进度帧只更新传输相关的几个字段：以前每帧都跑整表 applyState（整个歌单重新 map + 整页 setData），
+    // 一秒好几次把 JS 线程抢走，收包被拖成「卡一下、猛推一段」。
+    if (evt.type === 'progress' && this.applyTransferOnly()) return
     this.applyState()
+    // 歌单变了（比如封面/歌词刚补发完落盘）：正在播的歌如果还挂着「暂无歌词」，补读一次
+    if (evt.type === 'library' && this.hasNow && this.nowId && this.lyEmpty && this._lyRetryFor !== this.nowId) {
+      this._lyRetryFor = this.nowId
+      this.loadAssets(this.nowId)
+    }
+  },
+
+  /** 轻量更新：只改传输条/同步界面字段，不动歌单与播放态。返回 false 表示需要整页刷新 */
+  applyTransferOnly() {
+    let t = null
+    try { t = getTransferState() } catch (e) {}
+    if (!t) return false
+    const percent = t.percent || 0
+    const recv = formatSize(t.received)
+    const size = formatSize(t.size)
+    const name = t.name || '未知歌曲'
+    const singer = t.singer || '未知歌手'
+    if (this.view === 'sync') {
+      // 同步界面上的字段：值没变就不写，减少 diff
+      if (this.syncPercent !== percent) this.syncPercent = percent
+      if (this.syncName !== name) this.syncName = name
+      if (this.syncSinger !== singer) this.syncSinger = singer
+      if (this.syncRecv !== recv) this.syncRecv = recv
+      if (this.syncSize !== size) this.syncSize = size
+      if (this.syncTotal !== (t.total || 0)) this.syncTotal = t.total || 0
+      const seq = t.total ? Math.min(t.seq || 0, t.total) : 0
+      if (this.syncSeq !== seq) this.syncSeq = seq
+      const w = Math.max(3, Math.floor(376 * percent / 100))
+      if (this.syncBarW !== w) this.syncBarW = w
+      return true
+    }
+    // 退到后台时不切到动态的同步视图：只在字段上记着进度，
+    // 免得系统在后台回收页面时正好撞上「动态视图 + 销毁」那条会让整机 panic 的路径
+    if (this._hidden) return true
+    // 用户已经用返回手势离开同步页：这一轮传输不再自动跳回同步页，
+    // 只在「本地歌曲」列表顶部留一条细进度条，传完照常入库。
+    if (this._syncDismissed) {
+      this.syncing = true
+      this.transfer = { name: name, percent: percent, receivedText: recv, sizeText: size }
+      this.transferW = Math.max(2, Math.floor(356 * percent / 100))
+      this.listTop = 196
+      this.listH = 306
+      return true
+    }
+    // 还停在列表：需要把同步界面备好并切过去
+    this.syncing = true
+    this.transfer = { name: name, percent: percent, receivedText: recv, sizeText: size }
+    this.transferW = Math.max(2, Math.floor(356 * percent / 100))
+    this.listTop = 196
+    this.listH = 306
+    this.syncPercent = percent
+    this.syncName = name
+    this.syncSinger = singer
+    this.syncRecv = recv
+    this.syncSize = size
+    this.syncTotal = t.total || 0
+    this.syncSeq = t.total ? Math.min(t.seq || 0, t.total) : 0
+    this.syncBarW = Math.max(3, Math.floor(376 * percent / 100))
+    // 记住进同步页之前在哪一页：进度帧走的快捷路径以前没记，同步完就一律回首页，
+    // 用户从「我喜欢 / 本地歌曲 / 全部歌单」进入同步时会被莫名弹回播放页。
+    this._viewBeforeSync = this.view
+    this.view = 'sync'
+    this.refreshAwake()
+    return true
   },
 
   applyState() {
@@ -1264,43 +2390,65 @@ export default {
       this.syncTotal = t.total || 0
       this.syncSeq = t.total ? Math.min(t.seq || 0, t.total) : 0
       this.syncBarW = Math.max(3, Math.floor(376 * (t.percent || 0) / 100))
-      // 一旦开始接收就切到同步界面，并保持屏幕常亮
-      if (this.view !== 'sync') this.view = 'sync'
-      this.keepAwake(true)
+      // 一旦开始接收就切到同步界面，并保持屏幕常亮（记住用户当时在哪一页，同步完回原页）
+      // 用户用返回手势离开过同步页，则这一轮只留顶部细进度条，不再把他拽回同步页
+      if (this.view !== 'sync' && this.view !== 'dl' && !this._syncDismissed) {
+        this._viewBeforeSync = this.view
+        this.view = 'sync'
+      }
+      this.refreshAwake()
     } else {
       this.transfer = null
       this.transferW = 0
       this.listTop = 92
       this.listH = 410
       this.syncing = false
-      if (this.view === 'sync') this.view = 'list'
-      this.keepAwake(false)
+      this._syncDismissed = false
+      if (this.view === 'sync') this.view = this._viewBeforeSync || 'player'
+      // 传输结束≠一定可以放掉常亮：直连下载还在跑的话要继续常亮
+      this.refreshAwake()
     }
     this.listPad = this.hasNow ? 96 : 24
 
-    // 正在播放的歌被删了：回退
-    if (this.hasNow) {
+    // 正在播放的歌被删了：回退（实时播放的在线歌不在本地歌库里，不参与这个检查）
+    if (this.hasNow && !this._online) {
       let still = false
       for (let i = 0; i < mapped.length; i++) {
         if (mapped[i].id === this.nowId) { still = true; this.playIndex = i; break }
       }
-      if (!still) {
-        this.resetNow()
-        if (this.view === 'player') this.view = 'list'
-      }
+      if (!still) this.resetNow()
     }
+    this.refreshFav()
+    this.updateLoveTip()
+    // 歌库变了（下载完成/删歌）：搜索结果里的「已下载 ✓」跟着重算
+    if ((this._searchItems || []).length) this.refreshSearchSongs()
+    this.refreshSearchTip()
+    // 刚连上手机、又正好停在「我喜欢」：立刻去要一次手机端收藏
+    if (this.link === 1 && this._linkPrev !== 1 && this.view === 'fav') this.fetchLove()
+    this._linkPrev = this.link
   },
 
-  /* ---------------- 同步时保持屏幕常亮 ---------------- */
+  /* ---------------- 同步 / 直连下载时保持屏幕常亮 ---------------- */
+  /** 传输或直连下载任一在跑就要常亮，两个都停了才放掉电源锁 */
+  refreshAwake() {
+    this.keepAwake(!!(this.syncing || this._dlRunning))
+  },
+
   keepAwake(on) {
     const b = this._bright || (this._bright = loadBrightness())
     const p = this._power || (this._power = loadPower())
-    const apply = () => {
+    // 屏幕常亮：brightness.setKeepScreenOn 可以反复重申，代价几乎为零
+    const applyScreen = () => {
       if (b && typeof b.setKeepScreenOn === 'function') {
         try {
           b.setKeepScreenOn({ keepScreenOn: !!on, success: () => {}, fail: () => {} })
         } catch (e) {}
       }
+    }
+    // 电源锁：只在状态真的翻转时拿/放一次。
+    // 以前每 2 秒 acquire 一次，固件按引用计数累积，锁越拿越多，容易把电源服务拖崩（闪退/重启）。
+    if (this._wakeOn !== !!on) {
+      this._wakeOn = !!on
       if (p) {
         try {
           if (on && typeof p.acquireWakeLock === 'function') {
@@ -1311,16 +2459,16 @@ export default {
         } catch (e) {}
       }
     }
-    apply()
+    applyScreen()
     if (on) {
       if (!this._wakeTimer) {
-        // 有些固件在无人交互几秒后会把屏幕重新交给自动息屏，同步期间反复重申
+        // 有些固件在无人交互几秒后会把屏幕重新交给自动息屏，同步期间反复重申（只重申屏幕）
         this._wakeTimer = setInterval(() => {
-          if (!this.syncing) {
+          if (!(this.syncing || this._dlRunning) || this._dead) {
             this.keepAwake(false)
             return
           }
-          apply()
+          applyScreen()
         }, 2000)
       }
     } else if (this._wakeTimer) {
@@ -1330,12 +2478,21 @@ export default {
   },
 
   resetNow() {
+    this._lyRetryFor = ''
+    this._ended = false
     this.wantPlay = false
     this.hasNow = false
     this.playing = false
     this.nowId = ''
     this.nowTitle = '未在播放'
     this.nowSinger = ''
+    this._uri = ''
+    this._online = null
+    this._streamMode = false
+    this._onlineList = ''
+    this._urlRetry = 0
+    this._urlBusy = false
+    this._lrcOnlineFor = ''
     this.playIndex = -1
     this.pctW = 0
     this.curText = '00:00'
@@ -1343,6 +2500,15 @@ export default {
     this.curRaw = 0
     this.durRaw = 0
     this.listPad = 24
+    this.coverUri = ''
+    this.bgUri = ''
+    this.lyRows = []
+    this.lyEmpty = false
+    this.inkW = 0
+    this._lrc = null
+    this._sheet = null
+    this._lrcIdx = -2
+    this._inkChars = -1
   },
 
   /* ---------------- 播放控制 ---------------- */
@@ -1357,6 +2523,17 @@ export default {
   },
 
   startPlay(item) {
+    this._ended = false
+    this._lastCur = -1
+    this._lastCurAt = 0
+    this._clockAt = 0
+    // 切回本地歌：退出「实时播放」上下文
+    this._online = null
+    this._streamMode = false
+    this._onlineList = ''
+    this._playFrom = ''
+    this._urlRetry = 0
+    this._urlBusy = false
     let idx = -1
     for (let i = 0; i < this.songs.length; i++) {
       if (this.songs[i].id === item.id) { idx = i; break }
@@ -1367,6 +2544,7 @@ export default {
     this.nowSinger = item.singer
     this.hasNow = true
     this.playing = true
+    this.isFav = !!(this._favSet && this._favSet[item.id])
     this.curRaw = 0
     this.durRaw = 0
     this.pctW = 0
@@ -1374,6 +2552,7 @@ export default {
     this.durText = '--:--'
     this.view = 'player'
     this.listPad = 96
+    this.loadAssets(item.id)
 
     this.wantPlay = true
     this._err = 0
@@ -1399,8 +2578,72 @@ export default {
     this.startPolling()
   },
 
+  /**
+   * 实时播放（在线流）：向手机要这首歌的直链，拿到后直接交给音频播 URL。
+   * 需要手表自己能上网；播不了不阻塞，可以按 ↓ 下载到手表本地再听。
+   */
+  startStream(item) {
+    if (!item) return
+    // ① 手机没连着：直链只能手机给，立刻提示，不切播放页也不空等 12 秒超时
+    if (this.link !== 1) {
+      try { prompt.showToast({ message: '手机未连接，实时播放需要手机先连上手表', duration: 2200 }) } catch (e) {}
+      return
+    }
+    this._ended = false
+    this._lastCur = -1
+    this._lastCurAt = 0
+    this._clockAt = 0
+    this._online = item
+    this._streamMode = true
+    // 记住这首歌是从哪个列表点进来的：搜索页点的 → 上一首/下一首在搜索结果里走；否则走「我喜欢」
+    this._onlineList = this._playFrom === 'search' ? 'search' : 'love'
+    // 每次点歌重置「自动重取直链」的计数（每首歌最多自动重取一次，见 refreshStreamUrl）
+    this._urlRetry = 0
+    this._urlBusy = false
+    this._lrcOnlineFor = ''
+    this.playIndex = -1
+    this.nowId = item.sid || item.id || ''
+    this.nowTitle = item.title || item.name || '未知歌曲'
+    this.nowSinger = item.singer || '未知歌手'
+    this.hasNow = true
+    this.playing = false
+    this.wantPlay = false
+    this.isFav = !!(this._favSet && this._favSet[this.nowId])
+    this.curRaw = 0
+    this.durRaw = 0
+    this.pctW = 0
+    this.curText = '00:00'
+    this.durText = '--:--'
+    this.loadAssets(this.nowId)
+    this._streamBack = this.view
+    this.view = 'player'
+    this.listPad = 96
+    this._uri = ''
+    try { audio.stop() } catch (e) {}
+    try { prompt.showToast({ message: '正在向手机取播放地址…', duration: 1200 }) } catch (e) {}
+    const want = item
+    online.getUrl(item, (url, err) => {
+      if (this._dead) return
+      // 等地址期间用户已经点了别的歌：这次结果作废
+      if (this._online !== want) return
+      if (!url) {
+        const back = this._streamBack
+        this.resetNow()
+        if (back && back !== 'player') this.view = back
+        prompt.showToast({ message: err || '这首歌取不到播放地址，可点 ↓ 下载到手表', duration: 2600 })
+        return
+      }
+      this._err = 0
+      this.wantPlay = true
+      this.doPlay(url)
+      // 封面/歌词可能比直链回包先到（onOnline 里已处理过就跳过，不会重复）
+      try { this.applyStreamAssets(online.getState().meta) } catch (e) {}
+      this.startPolling()
+    })
+  },
+
   toggle() {
-    if (this.playIndex < 0) {
+    if (!this.hasNow) {
       if (this.songs.length > 0) this.startPlay(this.songs[0])
       return
     }
@@ -1409,6 +2652,7 @@ export default {
       try { audio.pause() } catch (e) {}
       this.playing = false
     } else {
+      this._clockAt = Date.now() - this.curRaw * 1000
       this.resumePlay()
     }
   },
@@ -1440,7 +2684,32 @@ export default {
     }, 700)
   },
 
+  /** 正在实时播放的上一首/下一首在哪个列表里走：搜索结果 → searchSongs，其余 → 手机端收藏 loveSongs */
+  curOnlineList() {
+    if (this._onlineList === 'search' && this.searchSongs && this.searchSongs.length) return this.searchSongs
+    return this.loveSongs || []
+  },
+
   step(delta) {
+    // 正在实时播放（信息流上下文 = 我喜欢 / 搜索结果）：上一首/下一首在对应列表里走
+    const list = this.curOnlineList()
+    if (this._online && list.length) {
+      const sid = this._online.sid || this._online.id
+      let k = -1
+      for (let j = 0; j < list.length; j++) {
+        if (list[j].sid === sid) { k = j; break }
+      }
+      if (k < 0) k = 0
+      else k = (k + delta + list.length) % list.length
+      if (this._onlineList === 'search') {
+        this._playFrom = 'search'
+        this.playLove(list[k], true)
+        this._playFrom = ''
+      } else {
+        this.playLove(list[k], true)
+      }
+      return
+    }
     const n = this.songs.length
     if (n === 0) return
     let i = this.playIndex
@@ -1454,10 +2723,20 @@ export default {
   next() { this.step(1) },
 
   onEnded() {
-    if (this.songs.length > 1 && this.playIndex >= 0) {
+    const onlineList = this.curOnlineList()
+    if (this._online && onlineList.length > 1) {
+      this._ended = false
       this.step(1)
       return
     }
+    if (this.songs.length > 1 && this.playIndex >= 0) {
+      this._ended = false
+      this.step(1)
+      return
+    }
+    // 播完停在满格：固件此时 currentTime 会归 0，轮询必须认这个标记，
+    // 否则进度条会「播完回弹到 0」。
+    this._ended = true
     this.playing = false
     this.curText = this.durRaw > 0 ? formatTime(this.durRaw) : this.curText
     this.pctW = 376
@@ -1465,20 +2744,78 @@ export default {
 
   /* ---------------- 音量 ---------------- */
   loadVolume() {
+    // 侧键/系统调音量时同步到界面并记住。单独 try：某些固件的 volume 模块对象不可扩展，
+    // 赋值一个不存在的事件属性会直接抛错——以前和下面的读盘写在同一个 try 里，
+    // 一抛就把「读上次音量」整段跳过，音量于是每次都回到默认值。
     try {
-      invoke(volume.getMediaValue, {}, (ok, d) => {
-        const v = ok && d && typeof d.value === 'number' ? d.value : null
-        if (v != null) this.vol = Math.max(0, Math.min(100, Math.round(v * 100)))
-        this.syncAudioVolume()
-      })
-      // 侧键/系统调音量时同步到界面
       volume.onMediaValueChanged = (res) => {
         if (!res || typeof res.value !== 'number') return
-        this.vol = Math.max(0, Math.min(100, Math.round(res.value * 100)))
-        this.syncAudioVolume()
+        // 启动恢复还没完成时系统可能会先抛一次「默认音量」事件（退出快应用后媒体音量会被复位），
+        // 这时如果直接保存，会把上次存好的音量覆盖掉——所以恢复完成前只忽略不落盘
+        if (!this._volReady) return
+        this.applyVol(res.value * 100, false, true)
       }
+    } catch (e) {}
+    try {
+      // 以「上次保存的音量」为准：系统媒体音量在退出快应用后会被复位，每次重新读它就会把音量重置掉
+      fsReadText(VOLUME_URI, (text) => {
+        const s = String(text == null ? '' : text).trim()
+        const n = s === '' ? NaN : Number(s)
+        if (isFinite(n)) {
+          this.applyVol(n, true, false)
+          this._volReady = true
+          return
+        }
+        // 没有保存记录（首次安装/老版本）：退回系统当前媒体音量，并立刻保存一份
+        this.readSystemVolume((v) => {
+          // 读不到系统音量时也要落盘一份默认值，否则首次启动永远不会生成 volume.txt，
+          // 下次进入又走「读不到系统音量」分支，音量保持等于没生效。
+          this.applyVol(v != null ? v * 100 : this.vol, false, true)
+          this._volReady = true
+        })
+      })
     } catch (e) {
       this.syncAudioVolume()
+      this._volReady = true
+    }
+  },
+
+  /** 读系统媒体音量（0~1），接口不回调时 1.5s 后按读不到处理 */
+  readSystemVolume(cb) {
+    let called = false
+    const done = (v) => {
+      if (called) return
+      called = true
+      cb(v)
+    }
+    try {
+      invoke(volume.getMediaValue, {}, (ok, d) => {
+        done(ok && d && typeof d.value === 'number' ? d.value : null)
+      })
+    } catch (e) {
+      done(null)
+    }
+    setTimeout(() => done(null), 1500)
+  },
+
+  /** 统一的音量落点：更新界面/audio.volume，可选同步到系统媒体音量与持久化 */
+  applyVol(v, syncSystem, save) {
+    const n = Math.max(0, Math.min(100, Math.round(v)))
+    if (!isFinite(n)) return
+    this.vol = n
+    this.volText = n + '%'
+    this.volBigW = Math.max(0, Math.min(376, Math.round(376 * n / 100)))
+    if (syncSystem) {
+      try {
+        invoke(volume.setMediaValue, { value: n / 100 }, () => { this.syncAudioVolume() })
+      } catch (e) {
+        this.syncAudioVolume()
+      }
+    } else {
+      this.syncAudioVolume()
+    }
+    if (save) {
+      try { fsWriteText(VOLUME_URI, String(n), () => {}) } catch (e) {}
     }
   },
 
@@ -1491,14 +2828,8 @@ export default {
 
   setVol(v) {
     const n = Math.max(0, Math.min(100, Math.round(v / 10) * 10))
-    this.vol = n
-    this.volText = n + '%'
-    this.volBigW = Math.max(0, Math.min(376, Math.round(376 * n / 100)))
-    try {
-      invoke(volume.setMediaValue, { value: n / 100 }, () => { this.syncAudioVolume() })
-    } catch (e) {
-      this.syncAudioVolume()
-    }
+    this._volReady = true
+    this.applyVol(n, true, true)
   },
 
   volDown() { this.setVol(this.vol - 10) },
@@ -1520,22 +2851,832 @@ export default {
     if (this._timer) return
     // 只读属性：getPlayState 的回调在这块固件上不返回
     this._timer = setInterval(() => {
+      if (this._ended) return
       const p = this.readProps()
       if (isFinite(p.dur) && p.dur > 0) {
         this.durRaw = p.dur
         this.durText = formatTime(p.dur)
       }
       if (p.cur >= 0) {
-        this.curRaw = p.cur
-        this.curText = formatTime(p.cur)
+        // 固件把 currentTime 按整秒跳，直接显示会比声音晚最多 1 秒：
+        // 记下每次整秒跳变的时刻，同一秒内用本机时钟外推，界面跟着走
+        const now = Date.now()
+        let cur
+        if (p.cur > 0.05) {
+          if (this._lastCur !== p.cur) {
+            this._lastCur = p.cur
+            this._lastCurAt = now
+          }
+          // 给「时钟兜底」对表：暂停再恢复、拖进度后都以真实值为准
+          this._clockAt = now - p.cur * 1000
+          cur = p.cur
+          if (this.playing && this.wantPlay) {
+            const extra = (now - this._lastCurAt) / 1000
+            if (extra > 0 && extra < 1.5) cur = p.cur + extra
+          }
+        } else if (this.playing && this.wantPlay) {
+          // 有些固件 currentTime 恒为 0（诊断里 cur=0.0s）：改用本机时钟推算播放位置，
+          // 否则歌词永远停在第 0 句、进度条也不动
+          if (!this._clockAt) this._clockAt = now
+          cur = (now - this._clockAt) / 1000
+        } else {
+          cur = this.curRaw
+        }
+        if (this.durRaw > 0) cur = Math.min(cur, this.durRaw)
+        this.curRaw = cur
+        this.curText = formatTime(cur)
         if (this.durRaw > 0) {
-          this.pctW = Math.min(376, Math.floor(376 * p.cur / this.durRaw))
+          this.pctW = Math.min(376, Math.floor(376 * cur / this.durRaw))
+        }
+        // 歌词跟同一个时间轴走：只在换行 / 逐字跨字时才 setData
+        this.syncLyric(cur)
+      }
+    }, 250)
+  },
+
+  /* ---------------- 封面 / 歌词 ---------------- */
+  /**
+   * ③ 实时播放的封面/歌词（online_meta 随直链后补）：只在内存里显示，不写盘、不进歌库。
+   * 封面给歌词本里的小封面；背景仍用本地模糊图，避免没模糊过的远程图糊满屏。
+   */
+  applyStreamAssets(meta) {
+    if (!meta) return
+    if (!this._streamMode || !this._online) return
+    if (meta.id && String(meta.id) !== String(this._online.id)) return
+    if (meta.picUrl && !this.coverUri && /^https?:\/\//i.test(String(meta.picUrl))) {
+      this.coverUri = String(meta.picUrl)
+    }
+    if (meta.lyric && !this._lrc && !this._sheet) this.applyStreamLyric(meta.lyric)
+  },
+
+  /** 在线歌词文本 → 与本地歌词同一套解析/排版，只是数据留在内存里 */
+  applyStreamLyric(text) {
+    let parsed = null
+    if (text) {
+      try { parsed = parseLrc(text) } catch (e) { parsed = null }
+    }
+    if (!parsed || !parsed.lines.length) return
+    this._lrc = parsed
+    this._sheet = buildSheet(parsed.lines, METRICS)
+    this._lrcIdx = -2
+    this._inkChars = -1
+    this._win = null
+    this._lrcOnlineFor = String(this.nowId || '')
+    this.lyEmpty = false
+    this.lyEmptyText = ''
+    if (this.lyricOn) this.syncLyric(this.curRaw, true)
+  },
+
+  /**
+   * 切换视图前先把这首歌的三个附属文件读进来：
+   *   <id>.jpg 封面、<id>-bg.jpg 模糊背景、<id>.lrc 歌词。
+   * 全部是本地文件 —— 手机不在身边也照样有封面有歌词（离线可用是硬要求）。
+   */
+  loadAssets(id) {
+    this.coverUri = ''
+    this.bgUri = ''
+    this.lyRows = []
+    this.lyEmpty = false
+    this.lyEmptyText = ''
+    this.inkW = 0
+    this.inkText = ''
+    this._lrc = null
+    this._sheet = null
+    this._lrcIdx = -2
+    this._curRow = -1
+    this._inkChars = -1
+    this._win = null
+    this._lrcOnlineFor = ''
+
+    const cover = coverUri(id)
+    fsAccess(cover, (ok) => {
+      if (ok && this.nowId === id) this.coverUri = cover
+    })
+    const bg = bgUri(id)
+    fsAccess(bg, (ok) => {
+      if (ok && this.nowId === id) this.bgUri = bg
+    })
+    fsReadText(lyricUri(id), (text) => {
+      if (this.nowId !== id) return
+      let parsed = null
+      if (text) {
+        try { parsed = parseLrc(text) } catch (e) { parsed = null }
+      }
+      if (!parsed || !parsed.lines.length) {
+        // ③ 在线歌词已经先到了（内存里，不写盘）：本地没有 .lrc 也别说「暂无歌词」
+        if (this._lrcOnlineFor === String(id) && this._lrc) return
+        this.lyEmpty = true
+        this.lyEmptyText = '暂无歌词'
+        return
+      }
+      this._lrc = parsed
+      this._sheet = buildSheet(parsed.lines, METRICS)
+      this._lrcIdx = -2
+      this._inkChars = -1
+      if (this.lyricOn) this.syncLyric(this.curRaw, true)
+    })
+  },
+
+  toggleLyric() {
+    this.lyricOn = !this.lyricOn
+    if (this.lyricOn) {
+      this._lrcIdx = -2
+      this.syncLyric(this.curRaw, true)
+    }
+  },
+
+  /** 每 250ms 调一次：只在换行或跨字时改数据，避免整页反复 setData */
+  syncLyric(cur, force) {
+    if (!this.lyricOn) return
+    const L = this._lrc
+    const sheet = this._sheet
+    if (!L || !sheet) {
+      if (!this.lyEmpty && this.lyricOn) {
+        // 歌词还没读出来（readText 是异步的）：先不闪文案
+      }
+      return
+    }
+    if (!L.synced) {
+      if (this._lrcIdx !== -3 || force) {
+        this._lrcIdx = -3
+        this.paintPlain()
+      }
+      return
+    }
+    const ms = lyricClockMs(cur, LYRIC_LEAD_MS)
+    const idx = indexAt(L.lines, ms)
+    if (idx !== this._lrcIdx || force) {
+      this._lrcIdx = idx
+      this.paintLyric(idx, ms)
+    } else {
+      this.updateInk(idx, ms)
+    }
+  },
+
+  /** 无时间戳的纯文本歌词：静态展示前几行，不滚动、不逐字 */
+  paintPlain() {
+    const sheet = this._sheet
+    if (!sheet) return
+    const win = windowFor(sheet, 0, 5)
+    const rows = []
+    for (let i = win.first; i < win.end; i++) {
+      const r = sheet.rows[i]
+      rows.push({
+        k: 'p' + i,
+        text: r.text,
+        l: 0,
+        t: r.y,
+        w: METRICS.width,
+        h: r.h,
+        fs: r.sub ? METRICS.subFont : METRICS.font,
+        cls: 'lyPlain'
+      })
+    }
+    this.lyRows = rows
+    this.lyEmpty = false
+    this.inkW = 0
+  },
+
+  /** 重排可见窗口：当前句居中，上下各留两句做上下文 */
+  paintLyric(idx, ms) {
+    const sheet = this._sheet
+    const L = this._lrc
+    if (!sheet || !L) return
+    const li = idx < 0 ? 0 : idx
+    const row = rowOfLine(sheet, li)
+    if (row < 0) return
+    const off = centerOffset(sheet, row, 132)
+    const baseY = sheet.rows[row].y
+    const win = windowFor(sheet, row, 5, this._win)
+    this._win = win
+    const rows = []
+    for (let i = win.first; i < win.end; i++) {
+      const r = sheet.rows[i]
+      let cls = 'lyFar'
+      if (r.li === li) cls = 'lyCur'
+      else if (idx >= 0 && r.li < idx) cls = 'lyPast'
+      rows.push({
+        k: 'l' + i,
+        text: r.text,
+        l: 0,
+        t: r.y - baseY + off,
+        w: METRICS.width,
+        h: r.h,
+        fs: r.sub ? METRICS.subFont : METRICS.font,
+        cls: cls
+      })
+    }
+    this.lyRows = rows
+    this.lyEmpty = false
+
+    const curRow = sheet.rows[row]
+    const line = L.lines[li]
+    // 折行的句子不做逐字（裁剪层只能覆盖一整行），直接整行高亮
+    if (line && line.text && !curRow.sub && (sheet.counts[li] || 0) === 1) {
+      this.inkText = line.text
+      this.inkFont = METRICS.font
+      this.inkTop = curRow.y - baseY + off
+      this.inkLeft = 0
+      this._inkChars = -1
+      this.updateInk(idx, ms)
+    } else {
+      this.inkW = 0
+      this.inkText = ''
+    }
+  },
+
+  /** 逐字：按本行进度算出已唱字数，只改裁剪宽度 */
+  updateInk(idx, ms) {
+    const L = this._lrc
+    if (!L || idx < 0) {
+      if (this.inkW) this.inkW = 0
+      return
+    }
+    const line = L.lines[idx]
+    if (!line || !line.text) {
+      if (this.inkW) this.inkW = 0
+      return
+    }
+    const frac = lineProgress(L.lines, idx, ms, this.durRaw * 1000)
+    const chars = inkChars(line.text, frac)
+    if (chars === this._inkChars && this.inkW >= 0 && chars > 0) return
+    this._inkChars = chars
+    const w = chars <= 0 ? 0 : inkWidth(line.text, frac, METRICS.font)
+    if (w !== this.inkW) this.inkW = w
+  },
+
+  /* ---------------- 我喜欢 = 手机端「我的收藏」+ 本地 ♡ 收藏 ---------------- */
+  loadFav() {
+    try {
+      fsReadText(FAV_URI, (text) => {
+        const m = {}
+        try {
+          const d = JSON.parse(String(text == null ? '' : text) || '{}')
+          const ids = Array.isArray(d) ? d : (d && Array.isArray(d.ids) ? d.ids : [])
+          for (let i = 0; i < ids.length; i++) {
+            if (typeof ids[i] === 'string' && ids[i]) m[ids[i]] = 1
+          }
+        } catch (e) {}
+        this._favSet = m
+        this.refreshFav()
+      })
+    } catch (e) {}
+  },
+
+  saveFav() {
+    const set = this._favSet || {}
+    const ids = []
+    for (const k in set) {
+      if (Object.prototype.hasOwnProperty.call(set, k)) ids.push(k)
+    }
+    try { fsWriteText(FAV_URI, JSON.stringify({ ids: ids }), () => {}) } catch (e) {}
+  },
+
+  /** 上次拉到的手机端收藏（断线时也能看到） */
+  loadLove() {
+    try {
+      fsReadText(LOVE_URI, (text) => {
+        let d = null
+        try { d = JSON.parse(String(text == null ? '' : text) || '{}') } catch (e) { d = null }
+        if (d && Array.isArray(d.items) && d.items.length) {
+          // 读盘是异步的：回来时若已经收到过手机的新回包，就别用旧缓存盖掉
+          if (this._loveAt) return
+          this._loveItems = d.items
+          this._loveTotal = Number(d.total) || d.items.length
+          this.refreshFav()
+          this.updateLoveTip()
+        }
+      })
+    } catch (e) {}
+  },
+
+  saveLove() {
+    try {
+      fsWriteText(LOVE_URI, JSON.stringify({ items: this._loveItems || [], total: this._loveTotal || 0 }), () => {})
+    } catch (e) {}
+  },
+
+  /** 手机端 online 模块的状态变化：收藏列表 / 忙碌 / 错误 */
+  onOnline(st) {
+    if (!st) return
+    this._loveBusy = !!st.loveBusy
+    this._loveErr = st.loveErr || ''
+    // 只有真的收到过一次 online_love_res（loveAt 变了）才换列表：
+    // 否则 online 模块的初始空数组（或还没回包时的空 love）会把刚 loadLove 读出来的缓存冲掉，
+    // 还会顺带 saveLove() 把 love.json 写成空 —— 一进「我喜欢」离线缓存就没了。
+    if (st.loveAt && st.loveAt !== this._loveAt) {
+      const items = st.love || []
+      this._loveItems = items
+      this._loveTotal = Number(st.loveTotal) || items.length
+      this._loveAt = st.loveAt
+      this.saveLove()
+      this.refreshFav()
+    }
+    // ③ online_meta（实时播放的封面/歌词）到了：只在内存里应用一次
+    if (st.meta && st.meta.at && st.meta.at !== this._metaAt) {
+      this._metaAt = st.meta.at
+      this.applyStreamAssets(st.meta)
+    }
+    // ③b 手机点「发送到手表」/ 兜底重取的直链任务：直接交给 dl.js 下载（不再走手机分块通道）
+    if (st.dlPush && st.dlPush.at && st.dlPush.at !== this._dlPushAt) {
+      this._dlPushAt = st.dlPush.at
+      this.applyDlPush(st.dlPush)
+    }
+    // ④ 搜索：回包 / 超时 / 忙碌变化同步到搜索页
+    this.applySearchState(st, false)
+    this.updateLoveTip()
+  },
+
+  updateLoveTip() {
+    let tip = ''
+    const dl = this._dl || {}
+    if (dl.state === 'run') {
+      // 路线 A：手表自己在下载，进度只改这一行 tip（不重建整个 loveSongs 列表，省 JS 线程）
+      tip = '手表直连下载《' + (dl.name || '歌曲') + '》' + (dl.total > 0 ? ' ' + dl.percent + '%' : '…')
+    } else if (dl.state === 'asking') {
+      tip = '正在向手机要《' + (dl.name || '歌曲') + '》的下载地址…'
+    } else if (this._loveBusy) tip = '正在读取手机端「我的收藏」…'
+    else if (this._loveErr) tip = this._loveErr
+    else if (this.link !== 1) tip = (this._loveItems || []).length ? '离线：显示上次同步的手机收藏' : '等待手机连接…'
+    else if ((this._loveItems || []).length && this._loveTotal > this._loveItems.length) {
+      tip = '手机端「我的收藏」共 ' + this._loveTotal + ' 首，显示前 ' + this._loveItems.length + ' 首'
+    }
+    if (this.loveTip !== tip) this.loveTip = tip
+  },
+
+  /** 向手机要一次「我的收藏」（只给连着手表的手机发；离线时别白等 12 秒超时） */
+  fetchLove() {
+    if (this.link !== 1) {
+      this._loveBusy = false
+      this._loveErr = ''
+      this.updateLoveTip()
+      return
+    }
+    this._loveBusy = true
+    this._loveErr = ''
+    this.updateLoveTip()
+    try { online.requestLove() } catch (e) {}
+  },
+
+  /* ---------------- 搜索音乐（手机端同一套 search()：发 online_search，source=all 合并全部音源） ---------------- */
+  /** 从 online 模块的状态快照同步搜索页：回包到达 / 超时 / 新请求都走这里 */
+  applySearchState(st, fromOpen) {
+    if (!st) return
+    const at = Number(st.searchAt) || 0
+    if (at !== this._searchAt) {
+      const wasBusy = this.searchBusy
+      this._searchAt = at
+      this.searchQ = String(st.searchQ || '')
+      this._searchItems = Array.isArray(st.searchItems) ? st.searchItems : []
+      this.searchBusy = !!st.searchBusy
+      this._searchErr = st.searchErr || ''
+      this.searchHasMore = !!st.searchHasMore
+      this.refreshSearchSongs()
+      // 回包到了、键盘还开着 → 自动收起键盘，让结果列表露出来
+      if (wasBusy && !this.searchBusy && this.kbOn) this.kbOn = false
+    } else if (this.searchBusy !== !!st.searchBusy) {
+      this.searchBusy = !!st.searchBusy
+    }
+    if (fromOpen && !this.searchInput && st.searchQ) {
+      this.searchInput = String(st.searchQ)
+    }
+    this.refreshSearchTip()
+  },
+
+  /** 把 online 搜索结果（手机端回来的原始条目）映射成列表行：带 sid，和本地歌库比对标「已下载」 */
+  refreshSearchSongs() {
+    const libById = {}
+    for (let i = 0; i < this.songs.length; i++) libById[this.songs[i].id] = this.songs[i]
+    const raw = this._searchItems || []
+    const out = []
+    const seen = {}
+    for (let i = 0; i < raw.length; i++) {
+      const it = raw[i]
+      if (!it) continue
+      const sid = String(it.sid || '')
+      const key = sid || ('p:' + String(it.id || ''))
+      if (seen[key]) continue
+      seen[key] = 1
+      const local = sid ? libById[sid] : null
+      const singer = it.singer || ''
+      out.push({
+        id: String(it.id || ''),
+        sid: sid,
+        source: it.source || '',
+        title: it.name || it.title || '未知歌曲',
+        singer: singer || '未知歌手',
+        sub: (singer ? singer + ' · ' : '') + (local ? '已下载' : (it.interval || '在线')),
+        done: !!local
+      })
+    }
+    this.searchSongs = out
+  },
+
+  /** 搜索页关键字下面的小字提示 */
+  refreshSearchTip() {
+    const q = String(this.searchInput || '').trim()
+    let tip = ''
+    if (this.searchBusy) {
+      tip = (this._searchItems && this._searchItems.length)
+        ? '正在加载更多…'
+        : ('正在搜索「' + (q || this.searchQ) + '」…')
+    } else if (this._searchErr) {
+      tip = this._searchErr
+    } else if (q && this.link !== 1) {
+      tip = '手机未连接，搜索需要先连上手机'
+    } else if (!q) {
+      tip = ''
+    } else if (this.searchQ && this.searchQ === q && (this._searchItems || []).length === 0 && this._searchAt) {
+      tip = '没有找到「' + q + '」相关的歌，换个关键词试试'
+    } else if (this.searchSongs.length > 0) {
+      tip = '共 ' + this.searchSongs.length + ' 首' + (this.searchHasMore ? ' · 可加载更多' : '') + ' · 手机端同一套搜索'
+    } else {
+      tip = '输入歌名或歌手，停顿一下自动搜索'
+    }
+    if (this.searchTip !== tip) this.searchTip = tip
+  },
+
+  /** 进搜索页：键盘先收起，把上次的搜索结果（内存里）接着显示 */
+  openSearch() {
+    this.kbOn = false
+    this.cancelSearchTimer()
+    this.view = 'search'
+    let st = null
+    try { st = online.getState() } catch (e) {}
+    if (st) this.applySearchState(st, true)
+    else this.refreshSearchTip()
+  },
+
+  /** 点关键字输入框：弹出底部输入法键盘（Vela_input_method 拓展组件，rect 九宫格/全键盘） */
+  openKb() {
+    if (this.kbOn) return
+    this.kbOn = true
+  },
+
+  cancelSearchTimer() {
+    if (this._searchTimer) {
+      clearTimeout(this._searchTimer)
+      this._searchTimer = null
+    }
+  },
+
+  /** 输入变了：防抖 550ms 后自动去搜（打字过程中不每敲一个字母就发一次请求） */
+  scheduleSearch() {
+    this.cancelSearchTimer()
+    const q = String(this.searchInput || '').trim()
+    if (!q) return
+    this._searchTimer = setTimeout(() => {
+      this._searchTimer = null
+      this.doSearch()
+    }, 550)
+  },
+
+  onSearchInput(e) {
+    const t = String((e && e.detail && e.detail.content) || '')
+    if (!t) return
+    let v = String(this.searchInput || '') + t
+    if (v.length > 30) v = v.slice(0, 30)
+    this.searchInput = v
+    this._searchErr = ''
+    this.refreshSearchTip()
+    this.scheduleSearch()
+  },
+
+  onSearchDel() {
+    const v = String(this.searchInput || '')
+    if (!v) return
+    this.searchInput = v.slice(0, -1)
+    this._searchErr = ''
+    if (!this.searchInput.trim()) {
+      // 删空了：清掉结果回到初始态（键盘继续开着，接着输入）
+      this.cancelSearchTimer()
+      this.clearSearchData()
+      this.kbOn = true
+      this.refreshSearchTip()
+      return
+    }
+    this.refreshSearchTip()
+    this.scheduleSearch()
+  },
+
+  /** 清空搜索数据（输入框 × 和键盘删空共用） */
+  clearSearchData() {
+    this.searchQ = ''
+    this._searchItems = []
+    this.searchSongs = []
+    this.searchHasMore = false
+    this.searchBusy = false
+    this._searchErr = ''
+    try { online.clearSearch() } catch (e) {}
+  },
+
+  /** 点输入框里的 ×：清空关键字，键盘保持弹出方便重新输入 */
+  clearSearch() {
+    this.cancelSearchTimer()
+    this.searchInput = ''
+    this.clearSearchData()
+    this.kbOn = true
+    this.refreshSearchTip()
+  },
+
+  /** 发搜索请求（手机端 handleSearch → 和手机 App 内一样的 search(q, page, 'all')） */
+  doSearch() {
+    const q = String(this.searchInput || '').trim()
+    this._searchErr = ''
+    if (!q) { this.refreshSearchTip(); return }
+    if (this.link !== 1) {
+      this.searchBusy = false
+      this.refreshSearchTip()
+      return
+    }
+    // 先把旧结果清掉，避免新词下面还挂着旧列表；忙碌提示由 refreshSearchTip 给
+    this._searchItems = []
+    this.searchSongs = []
+    this.searchHasMore = false
+    this.searchBusy = true
+    this.searchQ = q
+    this.refreshSearchTip()
+    try {
+      online.requestSearch(q, 1, false)
+    } catch (e) {
+      this.searchBusy = false
+      this._searchErr = '搜索请求发不出去，稍后再试'
+      this.refreshSearchTip()
+    }
+  },
+
+  /** 列表底部「加载更多」：同一关键字下一页，结果拼在后面 */
+  loadMoreSearch() {
+    if (this.searchBusy) return
+    if (this.link !== 1) {
+      try { prompt.showToast({ message: '手机未连接，加载更多需要先连上手机', duration: 1600 }) } catch (e) {}
+      return
+    }
+    let ok = false
+    try { ok = online.searchMore() } catch (e) { ok = false }
+    if (ok) {
+      this.searchBusy = true
+      this.refreshSearchTip()
+    }
+  },
+
+  /** 点搜索结果一行：已下载 → 播本地；没下载 → 实时播放（和「我喜欢」同一套 playLove） */
+  playSearch(item, fromStep) {
+    if (!item) return
+    this._playFrom = 'search'
+    this.playLove(item, fromStep)
+    this._playFrom = ''
+  },
+
+  /**
+   * 按当前歌库 + 手机端收藏，重算「我喜欢」列表和当前歌的收藏状态。
+   * 手机端收藏的每首歌带 sid（手机发送通道里它的落盘 id）：本地歌库里有同 id = 已下载。
+   */
+  refreshFav() {
+    const set = this._favSet || {}
+    const libById = {}
+    for (let i = 0; i < this.songs.length; i++) libById[this.songs[i].id] = this.songs[i]
+    const out = []
+    const seen = {}
+    const raw = this._loveItems || []
+    for (let i = 0; i < raw.length; i++) {
+      const it = raw[i]
+      if (!it) continue
+      const sid = String(it.sid || '')
+      const key = sid || ('p:' + String(it.id || ''))
+      if (seen[key]) continue
+      seen[key] = 1
+      const local = sid ? libById[sid] : null
+      const singer = it.singer || ''
+      out.push({
+        id: String(it.id || ''),
+        sid: sid,
+        source: it.source || '',
+        title: it.name || it.title || '未知歌曲',
+        singer: singer || '未知歌手',
+        sub: (singer ? singer + ' · ' : '') + (local ? '已下载' : (it.interval || '在线')),
+        done: !!local
+      })
+    }
+    // 本地 ♡ 收藏（fav.json）里不在手机收藏的也并进来：离线时也看得到
+    for (let i = 0; i < this.songs.length; i++) {
+      const s = this.songs[i]
+      if (!set[s.id] || seen[s.id]) continue
+      seen[s.id] = 1
+      out.push({ id: s.id, sid: s.id, source: '', title: s.title, singer: s.singer, sub: s.sub, done: true })
+    }
+    this.loveSongs = out
+    this.isFav = !!(this.nowId && set[this.nowId])
+  },
+
+  /** 点「我喜欢」里的一行：本地已下载 → 播本地；没下载 → 实时播放（向手机要直链） */
+  playLove(item, fromStep) {
+    if (!item) return
+    const now = Date.now()
+    // 模板里 @click="playLove($item)" 框架会多塞一个事件对象当第 2 个参数，
+    // 不能只写 if (!fromStep)，否则防抖守卫全被跳过（点 ↓ 会连带开始实时播放）。
+    // 只有 step() 里显式传的 true 才算「翻页切歌，不做点击去抖」。
+    if (fromStep !== true) {
+      // 行尾的下载按钮点击会冒泡到行上：刚点过下载就不当作播放
+      if (this._dlSid === item.sid && now - (this._dlAt || 0) < 700) return
+      // list-item 与内层 div 都绑了点击，防重复触发
+      if (this._tapId === item.sid && now - (this._tapAt || 0) < 700) return
+      this._tapId = item.sid
+      this._tapAt = now
+    }
+    for (let i = 0; i < this.songs.length; i++) {
+      if (this.songs[i].id === item.sid) { this.startPlay(this.songs[i]); return }
+    }
+    if (!item.sid) {
+      try { prompt.showToast({ message: '这首歌缺少歌曲信息，稍后再试', duration: 1600 }) } catch (e) {}
+      return
+    }
+    this.startStream(item)
+  },
+
+  /**
+   * 路线 A（手表端直连下载）的状态变化：dl.js 负责下载/落盘，这里只管提示与兜底。
+   * 失败时若 dl.js 标了 canFallback（手表这边不支持 Range / 403 / 断网之类），
+   * 自动改走旧的手机分块通道 online.push，保证「点了 ↓ 总能把歌弄下来」。
+   */
+  onDirect(st) {
+    if (!st) return
+    const prev = this._dl || {}
+    this._dl = st
+    const running = st.state === 'asking' || st.state === 'run'
+    this._dlRunning = running
+    this.applyDlFields(st)
+    if (running) {
+      // 全屏进度页：没在后台、用户也没用返回手势划走过时，自动切过去
+      if (!this._hidden && !this._dlDismissed && this.view !== 'dl' && this.view !== 'sync') {
+        this._viewBeforeDl = this.view
+        this.view = 'dl'
+      }
+      this.refreshAwake()
+    } else {
+      if (this.view === 'dl') {
+        const back = this._viewBeforeDl
+        this._viewBeforeDl = ''
+        this.view = (back && back !== 'dl' && back !== 'sync') ? back : (this.hasNow ? 'player' : 'fav')
+      }
+      this._dlDismissed = false
+      if (st.state !== prev.state) {
+        if (st.state === 'done') {
+          try { prompt.showToast({ message: '《' + (st.name || '歌曲') + '》已下载到手表', duration: 1600 }) } catch (e) {}
+        } else if (st.state === 'err') {
+          if (st.canFallback && st.item) {
+            const sid = String(st.sid || st.item.sid || '')
+            const t = Date.now()
+            // 兜底：请手机重新取一条直链再推回来（不再让手机走蓝牙分块传文件）；同一首只自动兜底一次
+            if (this._dlFallbackSid === sid && t - (this._dlFallbackAt || 0) < 30000) {
+              try { prompt.showToast({ message: '下载失败：' + (st.err || '直连下载不可用'), duration: 2200 }) } catch (e) {}
+            } else {
+              this._dlFallbackSid = sid
+              this._dlFallbackAt = t
+              try { prompt.showToast({ message: '直连下载未成功，向手机重新获取直链…', duration: 1800 }) } catch (e) {}
+              try { online.push(st.item) } catch (e) {}
+            }
+          } else {
+            try { prompt.showToast({ message: '下载失败：' + (st.err || '未知原因'), duration: 2000 }) } catch (e) {}
+          }
         }
       }
-    }, 500)
+      this.refreshAwake()
+    }
+    this.updateLoveTip()
+  },
+
+  /** 把 dl.js 的状态快照映射到全屏进度页的字段（值没变就不写，少 diff） */
+  applyDlFields(st) {
+    const d = st || {}
+    const run = d.state === 'run'
+    const asking = d.state === 'asking'
+    const recv = Number(d.received) || 0
+    const total = Number(d.total) || 0
+    const pct = run && total > 0 ? Math.max(0, Math.min(100, Number(d.percent) || 0)) : 0
+    const pctText = asking ? '…' : (run && total > 0 ? pct + '%' : (run ? '连接中' : pct + '%'))
+    const name = d.name || '未知歌曲'
+    const singer = String((d.item && d.item.singer) || '')
+    const singerText = singer || '未知歌手'
+    const info = asking
+      ? '正在向手机要下载地址…'
+      : (formatSize(recv) + ' / ' + (total > 0 ? formatSize(total) : '未知大小'))
+    const note = asking ? '手机只给直链，音频由手表自己下载' : '手表自己下载 · 128KB 分段直连'
+    const barW = Math.max(3, Math.floor(376 * pct / 100))
+    if (this.dlPctText !== pctText) this.dlPctText = pctText
+    if (this.dlName !== name) this.dlName = name
+    if (this.dlSinger !== singerText) this.dlSinger = singerText
+    if (this.dlInfo !== info) this.dlInfo = info
+    if (this.dlNote !== note) this.dlNote = note
+    if (this.dlBarW !== barW) this.dlBarW = barW
+  },
+
+  /** 全屏进度页上的「取消下载」：中止并回到进来之前的页面 */
+  cancelDirect() {
+    try { direct.cancel() } catch (e) {}
+    const back = this._viewBeforeDl
+    this._viewBeforeDl = ''
+    this._dlDismissed = false
+    this._dlRunning = false
+    this.view = (back && back !== 'dl' && back !== 'sync') ? back : (this.hasNow ? 'player' : 'fav')
+    this.refreshAwake()
+    try { prompt.showToast({ message: '已取消下载', duration: 1200 }) } catch (e) {}
+  },
+
+  /**
+   * 手机主动推来的直链（手机端「发送到手表」或直连失败后兜底重取）：
+   * 收到就直接用手机上推来的 url/封面/歌词开始手表直连下载，不用再回问手机。
+   */
+  applyDlPush(p) {
+    if (!p) return
+    const item = p.item || {}
+    const name = item.title || item.name || '未知歌曲'
+    if (p.err || !p.info || !p.info.url) {
+      try { prompt.showToast({ message: '下载失败：' + (p.err || '手机没有给出下载地址'), duration: 2000 }) } catch (e) {}
+      return
+    }
+    // 已在手表本地：不用重下
+    for (let i = 0; i < this.songs.length; i++) {
+      if (this.songs[i].id === item.sid) {
+        try { prompt.showToast({ message: '手表上已有《' + name + '》', duration: 1400 }) } catch (e) {}
+        return
+      }
+    }
+    const dl = this._dl || {}
+    if (dl.active && (dl.state === 'run' || dl.state === 'asking')) {
+      if (dl.sid === item.sid) return
+      try { prompt.showToast({ message: '正在下载《' + (dl.name || '另一首') + '》，稍等', duration: 1600 }) } catch (e) {}
+      return
+    }
+    this._dlDismissed = false
+    let ok = false
+    try { ok = direct.startWithInfo(item, p.info) } catch (e) { ok = false }
+    if (!ok) {
+      try { prompt.showToast({ message: '现在没法开始下载，稍后再试', duration: 1600 }) } catch (e) {}
+    }
+  },
+
+  /**
+   * 点行尾的 ↓：路线 A —— 只向手机要下载直链（+ 封面地址 / 歌词），
+   * 音频由手表自己用 @system.fetch 分段下载并按偏移写盘（见 utils/dl.js），落盘后行尾 ↓ 变 ✓。
+   */
+  dlLove(item) {
+    if (!item) return
+    const now = Date.now()
+    this._dlSid = item.sid
+    this._dlAt = now
+    this._dlFallbackSid = ''
+    this._dlFallbackAt = 0
+    if (item.done) {
+      try { prompt.showToast({ message: '已在手表本地', duration: 1200 }) } catch (e) {}
+      return
+    }
+    const dl = this._dl || {}
+    if (dl.active && (dl.state === 'run' || dl.state === 'asking')) {
+      if (dl.sid === item.sid) return
+      try { prompt.showToast({ message: '正在下载《' + (dl.name || '另一首') + '》，稍等', duration: 1600 }) } catch (e) {}
+      return
+    }
+    if (this.link !== 1) {
+      try { prompt.showToast({ message: '手机未连接，取不到下载地址', duration: 1600 }) } catch (e) {}
+      return
+    }
+    let ok = false
+    try { ok = direct.start(item) } catch (e) { ok = false }
+    if (!ok) {
+      try { prompt.showToast({ message: '现在没法开始下载，稍后再试', duration: 1600 }) } catch (e) {}
+      return
+    }
+  },
+
+  toggleFav() {
+    if (!this.hasNow || !this.nowId) {
+      try { prompt.showToast({ message: '先播放一首歌再收藏', duration: 1400 }) } catch (e) {}
+      return
+    }
+    if (!this._favSet) this._favSet = {}
+    if (this._favSet[this.nowId]) delete this._favSet[this.nowId]
+    else this._favSet[this.nowId] = 1
+    this.saveFav()
+    this.refreshFav()
+    try {
+      prompt.showToast({ message: this.isFav ? '已加入我喜欢' : '已取消喜欢', duration: 1200 })
+    } catch (e) {}
   },
 
   /* ---------------- 视图切换与删除 ---------------- */
+  openMenu() {
+    this.view = 'menu'
+  },
+
+  goView(v) {
+    if (v === 'search') { this.openSearch(); return }
+    this.kbOn = false
+    this.view = v
+    if (v === 'list' || v === 'fav') this.applyState()
+    if (v === 'fav') this.fetchLove()
+  },
+
   toPlayer() {
     this.view = 'player'
   },
@@ -1546,12 +3687,24 @@ export default {
   },
 
   removeNow() {
+    if (!this.nowId) return
+    // 先弹确认：手表上删除不可撤销，误触一次就得让手机重传整首歌
+    this.delConfirm = true
+  },
+
+  cancelDel() {
+    this.delConfirm = false
+  },
+
+  confirmDel() {
+    this.delConfirm = false
     const id = this.nowId
     if (!id) return
     try { audio.stop() } catch (e) {}
     this.resetNow()
     try { removeSong(id) } catch (e) {}
-    this.view = 'list'
+    this.lyricOn = false
+    this.view = 'player'
     prompt.showToast({ message: '已从手表删除', duration: 1600 })
     this.applyState()
   }

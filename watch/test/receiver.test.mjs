@@ -15,7 +15,7 @@ fs.mkdirSync(stubDir)
 for (const f of ['interconnect.mjs', 'file.mjs', 'device.mjs']) {
   fs.copyFileSync(path.join(here, 'stubs', f), path.join(stubDir, f))
 }
-for (const f of ['b64.js', 'protocol.js', 'storage.js', 'api.js', 'fs.js', 'receiver.js']) {
+for (const f of ['b64.js', 'crc32.js', 'protocol.js', 'storage.js', 'api.js', 'fs.js', 'receiver.js']) {
   let code = fs.readFileSync(path.join(srcDir, f), 'utf8')
   code = code
     .replace(/from '@system\.interconnect'/g, "from './stubs/interconnect.mjs'")
@@ -63,13 +63,14 @@ toWatchRaw(JSON.stringify(msg('song', { id: 's1', name: '晴天', singer: '周�
 await waitSent(n + 1)
 let a = last(); assert.equal(a.type, 'song_ack'); assert.equal(a.offset, 0); assert.equal(a.total, 3); assert.equal(a.chunk, CH)
 
-// 第 0 块：立刻回 ack（先进内存就确认，不等落盘），盘上还没东西
-n = ic.sent.length; toWatch(chunkOf('s1', 0, 3, data)); await waitSent(n + 1)
-assert.equal(last().type, 'ack'); assert.equal(last().seq, 0)
+// 第 0 块：先进内存（不落盘），累计 ack 要到 ACK_EVERY 边界才回
+assert.ok(P.ACK_EVERY > 1)
+n = ic.sent.length; toWatch(chunkOf('s1', 0, 3, data)); await quiet(40)
+if (1 % P.ACK_EVERY !== 0) assert.equal(ic.sent.length, n, '未到 ACK_EVERY 边界不应逐块回 ack')
 const f0 = files.get(P.musicUri('s1', 'mp3'))
-assert.ok(!f0 || f0.length === 0, 'ack 不应等落盘：第 1 块时盘上应为空')
+assert.ok(!f0 || f0.length === 0, '小文件在攒够 FLUSH_BYTES 之前不应落盘')
 
-// 重复块：直接回累计 ack，不会重复写
+// 重复块（滑窗重发）：立刻回累计 ack，不会重复写
 n = ic.sent.length; toWatch(chunkOf('s1', 0, 3, data)); await waitSent(n + 1)
 assert.equal(last().type, 'ack'); assert.equal(last().seq, 0)
 
@@ -77,11 +78,14 @@ assert.equal(last().type, 'ack'); assert.equal(last().seq, 0)
 n = ic.sent.length; toWatch(chunkOf('s1', 3, 3, data)); await waitSent(n + 1)
 assert.equal(last().type, 'nack'); assert.equal(last().seq, 1)
 
-// 第 1 块：ack 立刻回，攒满 FLUSH_BYTES(2 块) 后一次落盘
-n = ic.sent.length; toWatch(chunkOf('s1', 1, 3, data)); await waitSent(n + 1)
-assert.equal(last().type, 'ack'); assert.equal(last().seq, 1)
-await sleep(40)
-assert.equal(files.get(P.musicUri('s1', 'mp3')).length, CH * 2)
+// 第 1 块（共收到 2 块）：到没到 ACK_EVERY 边界由常量决定，按常量断言
+n = ic.sent.length; toWatch(chunkOf('s1', 1, 3, data)); await quiet(40)
+if (2 % P.ACK_EVERY !== 0) {
+  assert.equal(ic.sent.length, n, '共 2 块时不到 ACK_EVERY 边界，不应回 ack')
+} else {
+  assert.ok(ic.sent.length >= n + 1, '到 ACK_EVERY 边界应回累计 ack')
+  assert.equal(last().type, 'ack')
+}
 // 最后一块：必回 ack
 n = ic.sent.length; toWatch(chunkOf('s1', 2, 3, data)); await waitSent(n + 1)
 assert.equal(last().type, 'ack'); assert.equal(last().seq, 2)
@@ -101,21 +105,23 @@ assert.equal(lib.items[0].name, '晴天'); assert.equal(lib.items[0].ext, 'mp3')
 n = ic.sent.length; toWatch(msg('song', { id: 's1', name: '晴天', singer: '周杰伦', ext: 'mp3', size: data.length })); await waitSent(n + 1)
 a = last(); assert.equal(a.type, 'song_ack'); assert.equal(a.complete, true); assert.equal(a.offset, data.length)
 
-// 4. resume：先凑满 FLUSH_BYTES 触发一次落盘，再模拟 App 重启
-const data2 = crypto.randomBytes(CH * 5 + 1234) // → 6 块
+// 4. resume：先攒满 FLUSH_BYTES 触发一次落盘，再模拟 App 重启
+const FLUSH_CHUNKS = P.FLUSH_BYTES / CH
+assert.ok(FLUSH_CHUNKS >= 2 && Number.isInteger(FLUSH_CHUNKS))
+const data2 = crypto.randomBytes(CH * (FLUSH_CHUNKS + 1) + 1234) // → FLUSH_CHUNKS+2 块
 const total2 = Math.ceil(data2.length / CH)
-assert.equal(total2, 6)
+assert.equal(total2, FLUSH_CHUNKS + 2)
 n = ic.sent.length; toWatch(msg('song', { id: 's2', name: '稻香', singer: '周杰伦', ext: 'flac', size: data2.length })); await waitSent(n + 1)
 assert.equal(last().offset, 0); assert.equal(last().total, total2)
-for (let s = 0; s < 2; s++) toWatch(chunkOf('s2', s, total2, data2))
-await sleep(60)
-// 2 块攒满 FLUSH_BYTES，40KB 已在盘上
-assert.equal(files.get(P.musicUri('s2', 'flac')).length, CH * 2)
+for (let s = 0; s < FLUSH_CHUNKS; s++) toWatch(chunkOf('s2', s, total2, data2))
+await sleep(80)
+// 攒满 FLUSH_BYTES，这一批已在盘上
+assert.equal(files.get(P.musicUri('s2', 'flac')).length, CH * FLUSH_CHUNKS)
 // 模拟 App 被杀：内存里的 transfer 状态消失，文件保留
 global.__lxWatch.current = null
 n = ic.sent.length; toWatch(msg('song', { id: 's2', name: '稻香', singer: '周杰伦', ext: 'flac', size: data2.length })); await waitSent(n + 1)
-a = last(); assert.equal(a.resume, true); assert.equal(a.offset, CH * 2); assert.equal(a.seq, 2)
-for (let s = 2; s < total2; s++) toWatch(chunkOf('s2', s, total2, data2))
+a = last(); assert.equal(a.resume, true); assert.equal(a.offset, CH * FLUSH_CHUNKS); assert.equal(a.seq, FLUSH_CHUNKS)
+for (let s = FLUSH_CHUNKS; s < total2; s++) toWatch(chunkOf('s2', s, total2, data2))
 n = ic.sent.length; toWatch(msg('end', { id: 's2' })); await waitSent(n + 1); assert.equal(last().type, 'done')
 assert.ok(files.get(P.musicUri('s2', 'flac')).equals(data2), 'resume bytes mismatch')
 assert.equal(R.getState().library.length, 2)

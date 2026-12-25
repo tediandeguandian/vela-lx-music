@@ -1,6 +1,7 @@
 import { AppState, type AppStateStatus } from 'react-native'
 import { connectWatch, getWatchStatus, isWatchBridgeAvailable } from '@/utils/watchBridge'
 import { bootLog } from '@/utils/bootLog'
+import { startWatchOnline } from '@/core/watchOnline'
 
 // App 启动 / 回到前台时自动连一次手表，失败不打扰用户（进设备页仍可手动连）
 const BOOT_RETRY_DELAYS = [0, 3000, 8000]
@@ -81,6 +82,8 @@ const handleAppStateChange = (next: AppStateStatus) => {
 export const startWatchAutoConnect = () => {
   if (started || !isWatchBridgeAvailable) return
   started = true
+  // 手表端「我喜欢（手机收藏）」/取直链/请求下载的入口
+  startWatchOnline()
   AppState.addEventListener('change', handleAppStateChange)
   void runBootSequence()
 }

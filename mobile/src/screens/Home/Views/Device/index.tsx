@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Image, ScrollView, Switch, TouchableOpacity, View } from 'react-native'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
-import { createStyle, toast } from '@/utils/tools'
+import { createStyle, toast, isHorizontalMode } from '@/utils/tools'
+import { useWindowSize } from '@/utils/hooks'
 import {
   addWatchConnectionListener,
   addWatchSendProgressListener,
@@ -72,7 +73,8 @@ const phaseText = (p: WatchSendProgress) => {
   switch (p.phase) {
     case 'download': return `正在下载音频 ${p.percent}%${p.kbps != null && p.kbps > 0 ? ` · ${p.kbps} KB/s` : ''}`
     case 'send': return `正在发送到手表 ${p.percent}%${p.kbps ? ` · ${p.kbps} KB/s` : ''}`
-    case 'done': return '已发送到手表'
+    case 'asset': return `歌曲已就位 · 正在补封面歌词 ${p.percent}%`
+    case 'done': return `已发送到手表${p.kbps ? ` · 平均 ${p.kbps} KB/s` : ''}${p.detail ? ` · 手表写盘 ${p.detail}` : ''}`
     case 'error': return `发送失败：${p.error ?? '未知错误'}`
     default: return ''
   }
@@ -80,9 +82,14 @@ const phaseText = (p: WatchSendProgress) => {
 
 export default () => {
   const theme = useTheme()
+  // 横屏（宽高比 > 1.2）时内容居中并限宽：不然卡片会被拉到一整块屏幕宽，字排一行太长
+  const win = useWindowSize()
+  const wide = isHorizontalMode(win.width, win.height)
   const [status, setStatus] = useState<WatchStatus>(() => cache.status)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  // 掉线原因：很久没收到手表回包且连接已断时显示「已断开连接，可能重启」
+  const [downMsg, setDownMsg] = useState('')
   const [songs, setSongs] = useState<WatchSong[]>(() => cache.songs)
   const [songsLoading, setSongsLoading] = useState(false)
   const [progress, setProgress] = useState<WatchSendProgress | null>(null)
@@ -127,9 +134,12 @@ export default () => {
     }
   }, [])
 
+  const keepAliveBusyRef = useRef(false)
   const refreshKeepAlive = useCallback(async() => {
     try {
       const info = await getWatchKeepAliveInfo()
+      // 正在切换开关时不回写：否则轮询拿到的旧状态会把刚拨过去的开关盖回来
+      if (keepAliveBusyRef.current) return
       cache.keepAlive = info
       setKeepAlive(info)
     } catch {
@@ -171,12 +181,14 @@ export default () => {
     })
     const connSub = addWatchConnectionListener((evt) => {
       if (evt.state === 'connected') {
+        setDownMsg('')
         void refreshStatus()
       } else if (evt.state === 'disconnected') {
         connectedRef.current = false
         setStatus(prev => ({ ...prev, connected: false }))
         setSongs([])
         setStorage(null)
+        setDownMsg(evt.message || '已断开连接，可能重启')
         void refreshKeepAlive()
         if (evt.message) setError(evt.message)
       }
@@ -236,20 +248,30 @@ export default () => {
   }, [refreshKeepAlive])
 
   const handleToggleKeepAlive = useCallback(async(next: boolean) => {
-    if (keepAliveBusy) return
+    if (keepAliveBusyRef.current) return
+    keepAliveBusyRef.current = true
     setKeepAliveBusy(true)
+    // 先乐观把开关拨过去，再等原生确认；失败/超时就拨回来并提示，不会出现「点了开关纹丝不动」
+    setKeepAlive(prev => ({ ...prev, enabled: next }))
     try {
-      const on = await setWatchKeepAlive(next)
+      const on = await Promise.race([
+        setWatchKeepAlive(next),
+        new Promise<boolean>((_, reject) => {
+          setTimeout(() => { reject(new Error('手表桥接模块 2 秒没响应，请重试')) }, 2000)
+        }),
+      ])
       cache.keepAlive = { ...cache.keepAlive, enabled: on }
       setKeepAlive(prev => ({ ...prev, enabled: on }))
-      // 服务拉起/停止有一点延迟，稍后把真实状态（含前台服务）再读回来
-      setTimeout(() => { void refreshKeepAlive() }, 400)
     } catch (e: unknown) {
+      setKeepAlive(prev => ({ ...prev, enabled: !next }))
       toast(errMsg(e, '切换后台保活失败'))
     } finally {
+      keepAliveBusyRef.current = false
       setKeepAliveBusy(false)
+      // 服务拉起/停止有一点延迟，稍后把真实状态（含前台服务）再读回来
+      setTimeout(() => { void refreshKeepAlive() }, 350)
     }
-  }, [keepAliveBusy, refreshKeepAlive])
+  }, [refreshKeepAlive])
 
   /** 从手机本地选音频文件发给手表（可多选，逐首串行发送） */
   const handlePickLocal = useCallback(async() => {
@@ -327,7 +349,9 @@ export default () => {
     ? '已连接'
     : busy === 'connect'
       ? '连接中…'
-      : '未连接'
+      : downMsg
+        ? '已断开连接'
+        : '未连接'
   const stateColor = status.connected ? theme['c-primary-font'] : theme['c-font-label']
   const bridgeMissing = !isWatchBridgeAvailable
 
@@ -340,7 +364,10 @@ export default () => {
   const storagePct = totalBytes > 0 ? Math.max(2, Math.min(100, Math.round((usedBytes / totalBytes) * 100))) : 0
 
   return (
-    <ScrollView style={{ ...styles.container, backgroundColor: theme['c-content-background'] }} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={{ ...styles.container, backgroundColor: theme['c-content-background'] }}
+      contentContainerStyle={wide ? { ...styles.content, ...styles.contentWide } : styles.content}
+    >
       {/* 顶部 Hero：左侧机型外观 + 手表种类，右侧连接状态与操作；同一张卡，避免两栏高度不齐 */}
       <View style={{ ...styles.card, ...styles.heroCard, backgroundColor: theme['c-primary-background'] }}>
         <View style={styles.heroRow}>
@@ -367,7 +394,9 @@ export default () => {
             <Text style={styles.hint} size={11} color={theme['c-font-label']}>
               {status.connected
                 ? '可查看、删除手表本地的歌曲'
-                : '先在小米运动健康连接手表，再点下方按钮'}
+                : downMsg
+                  ? downMsg
+                  : '先在小米运动健康连接手表，再点下方按钮'}
             </Text>
             {error
               ? <Text style={styles.error} size={11} color="#ff6b6b">{error}</Text>
@@ -441,7 +470,7 @@ export default () => {
           {!keepAlive.enabled
             ? '已关闭，只在实际传输时临时保活'
             : keepAlive.service
-              ? '后台常驻运行中'
+              ? '后台常驻运行中（仅传输时唤醒 CPU，空闲自动休眠）'
               : '前台服务未在跑，把开关关再打开即可重新拉起'}
         </Text>
         {keepAlive.ignoringBattery
@@ -572,6 +601,7 @@ export default () => {
                   <Text style={styles.songName} size={15} color={theme['c-font']} numberOfLines={1}>{item.name ?? '未知歌曲'}</Text>
                   <Text style={styles.songSub} size={12} color={theme['c-font-label']} numberOfLines={1}>
                     {item.singer ?? '未知歌手'} · {formatSize(item.size)} · {(item.ext ?? '').toUpperCase()}
+                    {` · ${item.hasCover ? '有封面' : '无封面'}/${item.hasLyric ? '有歌词' : '无歌词'}`}
                   </Text>
                 </View>
                 <TouchableOpacity style={styles.delBtn} onPress={() => { void handleRemove(item.id) }}>
@@ -581,7 +611,7 @@ export default () => {
           ))}
 
       <Text style={styles.footer} size={12} color={theme['c-font-label']}>
-        发送歌曲：在搜索 / 歌单 / 我的列表里打开歌曲菜单，选择「发送到手表」。传输期间手表会停在同步界面并保持常亮，也可以在手表扬界面点「取消同步」。下载中的音频存放于 App 缓存目录，可用「设置 - 其他 - 资源缓存」清理。
+        发送歌曲：在搜索 / 歌单 / 我的列表里打开歌曲菜单，选择「发送到手表」。在线歌曲只把直链发给手表，由手表自己下载（手表上会显示全屏进度）。上面的「选择本地音乐」才走蓝牙分块把本地文件传进手表。
       </Text>
     </ScrollView>
   )
@@ -595,6 +625,12 @@ const styles = createStyle({
     paddingHorizontal: 14,
     paddingTop: 10,
     paddingBottom: 32,
+  },
+  // 横屏：内容区限宽居中，别把卡片拉成整块屏幕宽
+  contentWide: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
   },
   card: {
     borderRadius: 10,

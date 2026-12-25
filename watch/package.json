@@ -1,14 +1,15 @@
 {
   "name": "lx-watch",
-  "version": "1.0.0-beta.7",
+  "version": "1.0.0-beta.20",
   "description": "LX音乐手表端：接收手机端发送的歌曲并离线播放（小米 Vela JS 应用）",
   "private": true,
   "scripts": {
     "build": "aiot build",
-    "release": "aiot release",
-    "test": "node test/receiver.test.mjs && node test/receiver-fixes.mjs && node test/backpressure.test.mjs"
+    "release": "aiot release --enable-jsc",
+    "test": "node test/receiver.test.mjs && node test/receiver-fixes.mjs && node test/backpressure.test.mjs && node test/lyrics-asset.test.mjs && node test/integrity.test.mjs && node test/online.test.mjs && node test/back.test.mjs && node test/direct.test.mjs"
   },
   "devDependencies": {
-    "aiot-toolkit": "2.0.5"
+    "aiot-toolkit": "2.0.5",
+    "@aiot-toolkit/jsc": "1.0.10"
   }
 }

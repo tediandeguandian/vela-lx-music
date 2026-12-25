@@ -3,16 +3,19 @@
 给 Redmi Watch 5（432×514 方屏，Vela / HyperOS）做的离线音乐接收与播放器：手机端把歌曲按块发过来，手表边收边存到本地 `internal://files/lxmusic/`，收完即可离线播放。接收通道、分块协议参考 [MiBandBox](https://github.com/lkjhg10576/MiBandBox) 的 `interconnectCore.js` / `backupProtocol.js`。
 
 - 包名：`com.tddgd.velalxmusic`（与手机端一致，同源签名才能互通）
-- 当前版本：`1.0.0-beta.7`（versionCode 15）
+- 当前版本：`1.0.0-beta.9`（versionCode 17）
 - 需要的系统能力：`system.interconnect`、`system.file`、`system.audio`、`system.volume`、`system.device`、`system.power`、`system.brightness`、`system.app`、`system.prompt`、`system.router`
 
 ## 功能
 
 - **列表页**：标题旁的状态胶囊显示「等待手机 / 已连接 / 已断开」，标题右侧有「诊断」入口；收到歌曲时顶部出现进度卡片（歌名、百分比、进度条）；下方是本地歌曲列表，点歌进入播放页。
-- **播放页**：封面图标、歌名、歌手、进度条与时间，上一首 / 播放暂停 / 下一首（播完自动切下一首）、音量、删除当前歌曲。
+- **播放页**：封面（专辑图）、歌名、歌手、进度条与时间，上一首 / 播放暂停 / 下一首（播完自动切下一首）、音量、删除当前歌曲。点右上「歌词」切到歌词态。
+- **歌词**：LRC 解析在本机完成，逐句跟随 `currentTime` 滚动，当前句居中并逐字点亮；有翻译时同句下方小字显示。无时间戳的纯文本歌词降级成静态阅读。
+- **封面与模糊背景**：专辑封面 200×200 显示在播放页；歌词态用它的模糊版 `-bg.jpg` 铺满整页当背景，再压一道暗色遮罩保证文字可读。两张图都是手机端提前烘好的，手表只负责显示（Vela 没有 CSS `filter: blur`）。
+- **离线自足**：封面、模糊背景、歌词都是传输时落到手表本地的文件，没连手机、飞行模式下照常显示；缺图缺词时降级成音符占位和「暂无歌词」，绝不等待手机。
 - **诊断面板**：①歌曲文件 ②音频属性 ③系统音量 ④内置音 ⑤本地路径，逐项独立超时，不依赖系统接口回调也能给出结论。
 - **接收**：应用在前台或后台（manifest 声明了 `background.features: ["system.audio"]`）都能收；滑窗流水线 + 累计 ack、断点续传（按已落盘长度对齐到整块边界）、重复块幂等、乱序回 nack。
-- **传输稳定性**：① 背压——内存缓冲（待落盘块）超过 40 KB 时暂缓回 ack，等积压写完再补发累计 ack，避免手表内存被写不动的数据撑爆；② 每写 10 块主动 `runGC()` 回收临时对象；③ 新任务顶掉旧任务时清空消息队列余项，并重置延迟 ack 标记；④ 收到 `song` 先查存储，剩余空间不够（文件所需 + 8 MB 余量）直接回 `err(no_space)`，不乱写半截文件。
+- **传输稳定性与速度**：① 累计 ack 每 2 块回一次（最后一块、重复块必回），手机端滑窗 10 块在途，卡顿判定 20 秒、最多重发 2 次；② 手表端攒 2 块（40 KB）落一次盘，用两块预分配缓冲做双缓冲，收块直接解码进缓冲（零临时对象），落盘和收包并行；缓冲放不下时回 `nack` 让手机等落盘后重发；③ 每写 10 块主动 `runGC()`；④ 新任务顶掉旧任务时清空消息队列余项并重置缓冲偏移；⑤ 收到 `song` 先查存储，剩余空间不够（文件所需 + 8 MB 余量）直接回 `err(no_space)`，不乱写半截文件；⑥ 启动时索引自愈：盘上有、索引没有的音频补回列表，索引有、盘上没有的摘掉，**永不主动删歌**（旧版会在 rpk 升级后首次启动把歌当孤儿删掉）。
 - 限制：单文件 ≤ 32 MB；扩展名白名单 `mp3 / flac / m4a / aac / wav / ogg / ape`；文件名、歌手会清洗控制字符。
 
 ## 目录结构
@@ -21,18 +24,29 @@
 src/
   app.ux                 应用入口，onCreate 时 init() 启动接收器（单例挂在 globalThis.__lxWatch）
   manifest.json          package=com.tddgd.velalxmusic，features 列表，入口 pages/home
-  common/                图标、内置自检音 selftest.mp3
+  common/                图标、内置自检音 selftest.mp3、歌词上下渐隐图 ly_fade_top/bot.png
   pages/home/home.ux     列表页 + 播放页 + 诊断浮层（单页切换）
   utils/api.js           @system.* 接口封装：兼容回调式与 Promise 式两种固件形态
   utils/fs.js            @system.file 封装（get/copy/delete/access/readText/writeText/writeArrayBuffer/list）
   utils/protocol.js      协议常量与消息解析/校验/格式化
   utils/receiver.js      接收器：消息串行队列、song/chunk/end 状态机、续传、library.json 持久化
+  utils/online.js        手机端收藏 / 实时播放 / 要下载直链（online_* 旁路协议）
+  utils/dl.js            手表端直连下载：@system.fetch 按 Range 分段拉音频 → 按偏移写 .part → move 成正式文件（路线 A）
+  utils/dlCore.js        直连下载纯逻辑（响应头 / Content-Range / Range 区间 / 扩展名 / UTF-8 截断）
+  utils/back.js          返回手势判定纯逻辑（层级 / 右滑阈值）
   utils/storage.js       @system.device 存储空间查询
   utils/b64.js           纯 JS Base64 解码
+  utils/lrc.js           LRC 解析（多时间戳、offset、翻译合并、二分查找、行内进度）
+  utils/lyricLayout.js   歌词排版：折行、绝对坐标行数组、视口窗口裁剪、逐字宽度
+  utils/textMetrics.js   文本宽高估算（快应用没有测文本的 API，按字宽估、宁可高估）
 test/
   receiver.test.mjs      协议模拟测试
   receiver-fixes.mjs     续传 / 取消等回归测试
   sim-transfer.mjs       端到端模拟传输
+  lyrics-asset.test.mjs  歌词解析/排版 + 封面·歌词附属文件传输
+  online.test.mjs        我喜欢 / 实时播放 / 下载直链协议测试
+  direct.test.mjs        手表直连下载：206 分段 / 断网续传 / 200 整包 / file 模式降级 / 失败回落
+  back.test.mjs          返回手势层级与阈值
   stubs/                 @system.interconnect / @system.file / @system.device 的 Node 桩
 icon-design/             图标设计稿与生成脚本
 ```
@@ -63,8 +77,11 @@ adb shell am start com.tddgd.velalxmusic
 所有消息都是扁平 JSON 对象：`{ "app": "lx-watch", "v": 1, "type": "...", ... }`。
 
 - 单块原始数据 `CHUNK_RAW = 20480` 字节（base64 后约 27 KB 一帧）
-- 手机端滑窗 `WINDOW = 6` 块在途；手表端每块回累计 ack，攒 `FLUSH_BYTES = 2 × CHUNK_RAW` 落一次盘
+- 手机端滑窗 `WINDOW = 10` 块在途；手表端每 `ACK_EVERY = 2` 块回一次累计 ack，攒 `FLUSH_BYTES = 2 × CHUNK_RAW` 落一次盘
+- 手表端用两块预分配缓冲做双缓冲：收块直接解码进当前缓冲（零临时对象），攒满就整块写盘、同时切到另一块继续收
+- 缓冲放不下（落盘没追上）时回 `nack`，手机停在这块等落盘完成再重发；这条路径替代了原来「压住 ack」的背压
 - 续传点按「已落盘长度」对齐到整块边界
+- 启动时索引自愈：盘上有、索引里没有的音频自动补进列表；索引里有、盘上已消失的条目自动摘掉。**不会主动删歌**（旧版会在 rpk 升级后首次启动时把歌当孤儿删掉，导致必须重传）
 
 ### 手机 → 手表
 
@@ -96,6 +113,37 @@ adb shell am start com.tddgd.velalxmusic
 | `info_result` | `total`, `free`, `used`, `libraryUsed`, `songs` | 回答 `info`（字节） |
 
 `err.code`：`bad_id`、`bad_ext`、`bad_size`、`too_large`、`no_song`、`bad_seq`、`bad_total`、`bad_data`（base64 非法或长度不符）、`write_failed`、`incomplete`（未收齐就发 end）、`size_mismatch`、`busy`（该 id 正在传）、`no_space`（手表剩余空间不足，附带 `free`、`need` 字节数）。
+
+## 封面 / 歌词（附属文件）
+
+封面和歌词不是新协议，而是**同一首歌的附属文件**：同 `id`、换扩展名，走完全一样的分块通道
+（`song` → `chunk` → `end`），手表端接收代码不需要第二套状态机。
+
+| 文件 | ext | 内容 | 体积 |
+|---|---|---|---|
+| `<id>.jpg` | `jpg` | 专辑封面，手机端裁成正方形并缩到 200×200、JPEG q82 | 12–20 KB |
+| `<id>-bg.jpg` | `jpg` | 模糊背景：8×8 打死细节后放大到 108×128，再做两遍半径 4 的盒式模糊，最后压暗 50% | 2–4 KB |
+| `<id>.lrc` | `lrc` | LRC 原文（原文与翻译按同时间戳相邻合并） | 2–8 KB |
+
+- 手表端收到 `jpg`/`lrc` **不会**把它们登记成歌，只给父条目打 `hasCover` / `hasLyric` 标记；
+  `-bg` 后缀的条目不参与标记。
+- 附属文件上限 2 MB，不做 8 MB 存储预检（体积太小）。
+- 删歌时连带删掉它的三个附属文件。
+- 启动自愈会按磁盘重算 `hasCover`/`hasLyric`，所以 rpk 升级不会丢标记。
+- 手机上是以「音频发完 → 封面 → 模糊背景 → 歌词」的顺序补发的；任一步失败只记日志，
+  不会把这次成功的发歌判成失败。
+
+歌词排版参数（`utils/lyricLayout.js` 的 `METRICS`）：宽度 372px、主字号 19 / 行距 27、
+翻译字号 14 / 行距 22，视口高 132px，只渲染当前句上下各两句（`windowFor`，
+节点数恒定，不做整篇渲染）。
+
+## 许可与致谢
+
+- 本项目以 **Apache-2.0** 发布。
+- 传输通道、分块帧尺寸与歌词排版的若干做法参考 **[MiBandBox](https://github.com/lkjhg10576/MiBandBox)（MIT）**，
+  逐字高亮（两层同排版文字 + 裁剪层宽度）、歌词「只渲染视口窗口」、字宽估算口径都源自它的实现思路。
+  按 MIT 要求，原许可与致谢保留在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- 手机端伴侣 App 基于 [lx-music-mobile](https://github.com/lyswhut/lx-music-mobile)（Apache-2.0）二次开发。
 
 ## 已知限制（如实说明）
 

@@ -9,13 +9,14 @@
  *
  * 传输节奏照抄小米运动健康 App 的音乐导入（实测 4.32MB / 40s ≈ 110KB/s）：
  *   1. 固定 20KB 一块（20480B，base64 后 27308B 一帧）
- *   2. 滑窗流水线：最多 WINDOW=6 块在途，手表每块回 ack 推进窗口（不再逐块停等）
- *   3. 每块必回 ack（ACK_EVERY=1），手表攒 2 块落一次盘（FLUSH_BYTES=2×CHUNK_RAW）
+ *   2. 滑窗流水线：最多 WINDOW=8 块在途，手表回累计 ack 推进窗口（不再逐块停等）
+ *   3. 每 ACK_EVERY=2 块回一次累计 ack，另加 ACK_DELAY_MS 时间兜底；手表攒 2 块落一次盘（FLUSH_BYTES）
  *   4. 续传点按“已落盘长度”对齐到整块边界
  *
  * 手机 → 手表：
  *   { app, v, type: 'ping' }
- *   { app, v, type: 'song', id, name, singer, ext, size }
+ *   { app, v, type: 'song', id, name, singer, ext, size }        // ext 为音频时是歌，为 jpg/lrc 时是这首歌的附属文件
+ *   { app, v, type: 'cover', id } / { app, v, type: 'lyric', id }  // 可选：先问手表缺不缺，省一次重传（未实现，手机侧按需）
  *   { app, v, type: 'chunk', id, seq, total, data }    // data = base64(rawBytes)
  *   { app, v, type: 'end', id }
  *   { app, v, type: 'abort', id }
@@ -43,28 +44,51 @@ export const VERSION = 1
 export const CHUNK_RAW = 20480
 
 /**
- * 手机端滑窗：同时在途未确认的块数。
- * 停等（1）会把每条消息的 BLE 往返全暴露出来，实测 20KB/块要 4s；
- * 手表端每块都回 ack，所以放大窗口让链路持续有包在飞，是唯一不提协议成本就能提速的手段。
+ * 手机端滑窗：同时在途未确认的块数（手机端 WatchBridgeModule 的 WINDOW 与此保持一致）。
+ * 停等（1）会把每条消息的 BLE 往返全暴露出来；但窗口过大（16）会把几百 KB 帧堆进
+ * 蓝牙发送队列，手表一落盘就整队排队、超时重发，实测反而更慢。
+ * 取 8（参照小米 L1 的对端窗口 4~32）：内存按用户允许的 ~2MB 放宽，8 块 = 160KB 正好装满一块接收缓冲；
+ * ack 仍只推进到「落盘进度 + ACK_AHEAD 块」，没落盘的部分不会让进度虚高太多。
  */
-export const WINDOW = 6
+export const WINDOW = 8
 
-/** 手表端每收满这么多块回一次累计 ack */
-export const ACK_EVERY = 1
+/**
+ * 手表端每收满这么多块回一次累计 ack（最后一块、重复块、背压释放时另算，必回）。
+ * 逐块回 ack 时，反向通道每条消息都要抢蓝牙链路和 JS 线程；累计 ack 语义本来就允许攒着回。
+ * 取 2：正好是一次落盘批量（40KB），反向报文砍一半，又不至于让手机等太久。
+ */
+export const ACK_EVERY = 2
+
+/**
+ * ack 最多能领先进「已落盘字节」多少块。
+ * 快应用被系统杀掉（内存/原生崩溃）时，内存里没落盘的块全部作废，续传只能按盘上文件长度重来；
+ * 这个值越大，「闪退后进度往回跳」的幅度就越大。取 2 等于最多丢一次落盘批量（40KB）。
+ */
+export const ACK_AHEAD = 2
 
 /**
  * 手表端内存攒到这么大再落盘（字节）。
- * 2 块一写：ack 是「先进内存就回」，不落盘也回，但 flash 写入会抢 JS 线程，
- * 攒批能把写入次数和抖动一起降下来（弦电子书在 v26 里也是这个思路）。
+ * 攒批写是为了摊薄 writeArrayBuffer 的固定开销，但实测大块写更糟：
+ * Vela 上一次 160KB 的 append 会把 JS 线程整段占住，期间既不回 ack 也不处理新块，
+ * 手机端等到超时就整窗重发，实际速率从 ~24KB/s 掉到 ~7KB/s。
+ * 所以退回两块（40KB）一写，用小批量换取 ack 的连续性。
  */
 export const FLUSH_BYTES = 40960 // 2 × CHUNK_RAW
 
 /**
- * 手表端内存缓冲上限（字节）。
- * pending 超过它就不再立刻回 ack（延迟到本轮 flush 写完再补发），
- * 让手机端滑窗停发，把 pending 峰值锁死在「上限 + 一个窗口」之内。
+ * 手表端单块缓冲的容量（字节）：收块直接解码进这块内存（不再每块新建 Uint8Array、
+ * 落盘前再拼一次），攒满 FLUSH_BYTES 就把这块交出去写、同时切到另一块继续收 —— 双缓冲。
+ * 容量留 4 批：一次落盘还没写完时，另一块要能接住滑窗推过来的几块；
+ * 真接不住了就回 nack，让手机等落盘完再从这一块重发（不丢数据、也不涨爆内存）。
  */
-export const PENDING_LIMIT = 40960 // = FLUSH_BYTES
+export const PENDING_LIMIT = WINDOW * CHUNK_RAW // 8 × CHUNK_RAW = 160KB：正好接住 WINDOW=8 的在途块，双缓冲共 320KB
+
+/**
+ * 累计 ack 的时间兜底（参照小米运动健康 L1 的 500ms 挂起 ACK）：
+ * 没凑满 ACK_EVERY 块但这么久没再来新块，就主动把已收到的回一个 ack，
+ * 免得手机对着「只差一块就够数」的窗口干等到 stall 超时。
+ */
+export const ACK_DELAY_MS = 300
 
 /** 存储预检的预留余量（字节）：可用空间 < 剩余需写 + 余量 时直接拒绝，别把 flash 写满 */
 export const STORAGE_RESERVE = 8 * 1024 * 1024
@@ -82,6 +106,18 @@ export const MUSIC_DIR = 'internal://files/lxmusic/'
 export const LIBRARY_URI = MUSIC_DIR + 'library.json'
 
 export const ALLOWED_EXT = { mp3: true, flac: true, m4a: true, aac: true, wav: true, ogg: true, ape: true }
+
+/**
+ * 「附属文件」：和歌曲同 id、不同扩展名，落在同一目录，走同一套分块/续传通道。
+ *   <id>.jpg  专辑封面（手机侧已缩到 200×200 并压成 JPEG，约 12–20KB）
+ *   <id>-bg.jpg 模糊背景（24×24 放大后的成品，约 2–4KB）
+ *   <id>.lrc  歌词（LRC 原文，UTF-8）
+ * 用同一通道的好处：窗口/ack/nack/断点续传全部复用，手表端接收代码不用第二套状态机。
+ */
+export const ASSET_EXT = { jpg: true, lrc: true }
+
+/** 单个附属文件上限（封面再大也用不了，挡住异常数据） */
+export const MAX_ASSET_SIZE = 2 * 1024 * 1024
 
 const EXT_MIME = {
   mp3: 'audio/mpeg',
@@ -102,6 +138,33 @@ export function isSafeId(id) {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id)
 }
 
+export function isAssetExt(ext) {
+  return !!ASSET_EXT[String(ext == null ? '' : ext).toLowerCase().replace(/^\./, '')]
+}
+
+/** 校验附属文件元信息（不占音频那套 8MB 预留，体积上限也小得多） */
+export function validateAssetMeta(msg) {
+  if (!isSafeId(msg.id)) return { ok: false, reason: 'bad_id' }
+  if (!isAssetExt(msg.ext)) return { ok: false, reason: 'bad_ext' }
+  const size = Number(msg.size)
+  if (!isFinite(size) || size <= 0) return { ok: false, reason: 'bad_size' }
+  if (size > MAX_ASSET_SIZE) return { ok: false, reason: 'too_large' }
+  return { ok: true, reason: '' }
+}
+
+/** 附属文件 uri（与音乐同目录同 id，换扩展名） */
+export function coverUri(id) {
+  return MUSIC_DIR + id + '.jpg'
+}
+
+export function bgUri(id) {
+  return MUSIC_DIR + id + '-bg.jpg'
+}
+
+export function lyricUri(id) {
+  return MUSIC_DIR + id + '.lrc'
+}
+
 export function normalizeExt(ext) {
   const e = String(ext == null ? '' : ext).toLowerCase().replace(/^\./, '')
   return ALLOWED_EXT[e] ? e : ''
@@ -109,6 +172,11 @@ export function normalizeExt(ext) {
 
 export function musicUri(id, ext) {
   return MUSIC_DIR + id + '.' + ext
+}
+
+/** 传输指纹 sidecar：记录「这个文件是从哪个源文件传过来的」（CRC32 + 大小） */
+export function sigUri(id) {
+  return MUSIC_DIR + id + '.sig'
 }
 
 /**

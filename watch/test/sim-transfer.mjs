@@ -17,7 +17,7 @@ fs.mkdirSync(stubDir)
 for (const f of ['interconnect.mjs', 'file.mjs', 'device.mjs']) {
   fs.copyFileSync(path.join(here, 'stubs', f), path.join(stubDir, f))
 }
-for (const f of ['b64.js', 'protocol.js', 'storage.js', 'api.js', 'fs.js', 'receiver.js']) {
+for (const f of ['b64.js', 'crc32.js', 'protocol.js', 'storage.js', 'api.js', 'fs.js', 'receiver.js']) {
   let code = fs.readFileSync(path.join(srcDir, f), 'utf8')
   code = code
     .replace(/from '@system\.interconnect'/g, "from './stubs/interconnect.mjs'")

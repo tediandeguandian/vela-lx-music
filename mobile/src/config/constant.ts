@@ -153,3 +153,16 @@ export const DEFAULT_SETTING = {
     // query: {},
   },
 }
+
+// —— 本项目（LX音乐伴侣）自己的地址：官网、更新都指向这里，别再跟着上游走 ——
+export const APP_GITHUB_OWNER = 'tediandeguandian'
+export const APP_GITHUB_REPO = 'vela-lx-music'
+export const APP_WEBSITE_URL = `https://github.com/${APP_GITHUB_OWNER}/${APP_GITHUB_REPO}`
+export const APP_RELEASES_URL = `${APP_WEBSITE_URL}/releases`
+export const APP_LICENSE_URL = `${APP_WEBSITE_URL}/blob/main/LICENSE`
+// 更新清单（纯文本 json）：放在代码仓库 mobile/publish/version.json
+export const APP_UPDATE_MANIFEST_URL = `https://raw.githubusercontent.com/${APP_GITHUB_OWNER}/${APP_GITHUB_REPO}/main/mobile/publish/version.json`
+export const APP_UPDATE_MANIFEST_MIRRORS = [
+  `https://cdn.jsdelivr.net/gh/${APP_GITHUB_OWNER}/${APP_GITHUB_REPO}@main/mobile/publish/version.json`,
+  `https://fastly.jsdelivr.net/gh/${APP_GITHUB_OWNER}/${APP_GITHUB_REPO}@main/mobile/publish/version.json`,
+]

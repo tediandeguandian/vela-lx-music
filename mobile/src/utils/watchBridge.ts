@@ -16,18 +16,23 @@ export interface WatchSong {
   size?: number
   uri?: string
   addedAt?: number
+  /** 手表上是否已有封面 / 歌词（老歌可能是 false） */
+  hasCover?: boolean
+  hasLyric?: boolean
 }
 
 export interface WatchSendProgress {
   id: string
   name?: string
-  phase: 'download' | 'send' | 'done' | 'error'
+  phase: 'download' | 'send' | 'asset' | 'done' | 'error'
   percent: number
   received: number
   size: number
   error?: string
   /** 实时速率（KB/s），仅 send 阶段有 */
   kbps?: number
+  /** 附加说明，比如手表端写盘统计「85ms×12」 */
+  detail?: string
 }
 
 export interface WatchConnectionEvent {
@@ -44,12 +49,29 @@ interface WatchBridgeNative {
   listSongs: () => Promise<string>
   removeSong: (id: string) => Promise<boolean>
   cancelSend: () => Promise<boolean>
-  sendSong: (opts: { url?: string, localPath?: string, name: string, singer: string, id?: string, ext?: string }) => Promise<string>
+  sendSong: (opts: {
+    url?: string
+    localPath?: string
+    name: string
+    singer: string
+    id?: string
+    ext?: string
+    /** 封面地址（http/file/本地路径），原生侧负责下载、缩到 200×200 并压成 JPEG */
+    picUrl?: string
+    /** LRC 原文，原生侧原样作为附属文件发给手表 */
+    lyric?: string
+    /** 本地音频 uri：封面从内嵌标签取、歌词找同名 .lrc */
+    artFromPath?: string
+  }) => Promise<string>
   pickLocalAudio: () => Promise<string>
   getKeepAliveInfo: () => Promise<{ service: boolean, ignoringBattery: boolean, enabled: boolean }>
   setKeepAlive: (enabled: boolean) => Promise<boolean>
   getWatchStorage: () => Promise<string>
   requestIgnoreBatteryOptimizations: () => Promise<boolean>
+  /** 拉起手表端 LX音乐快应用（冷启动时先唤醒，再发旁路消息才收得到） */
+  wakeWatch: () => Promise<boolean>
+  /** 手表端收藏/在线播放等旁路消息：JS 组 JSON 直接发给手表 */
+  sendRawJson: (text: string) => Promise<boolean>
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -118,6 +140,9 @@ export interface LocalAudioFile {
 }
 
 export const sendSongToWatch = async(opts: {
+  picUrl?: string
+  lyric?: string
+  artFromPath?: string
   url?: string
   /** 本地文件（content:// / file://）：与 url 二选一，直接读本地文件发给手表 */
   localPath?: string
@@ -203,3 +228,15 @@ export const addWatchSendProgressListener = (cb: (evt: WatchSendProgress) => voi
 
 export const addWatchIncomingListener = (cb: (evt: { raw?: string, json?: string }) => void): EmitterSubscription =>
   DeviceEventEmitter.addListener('WatchIncoming', cb)
+
+/** 拉起手表端 LX音乐 快应用；没连手表时抛错（not_connected） */
+export const wakeWatch = async(): Promise<boolean> => {
+  if (!native) throw new Error('当前安装包未内置手表桥接模块')
+  return native.wakeWatch()
+}
+
+/** 旁路消息（手机 → 手表的原始 JSON）：手表端收藏列表、取直链、请求下载等 */
+export const sendRawToWatch = async(obj: Record<string, any>) => {
+  if (!native) throw new Error('当前安装包未内置手表桥接模块')
+  return native.sendRawJson(JSON.stringify({ app: 'lx-watch', v: 1, ...obj }))
+}
