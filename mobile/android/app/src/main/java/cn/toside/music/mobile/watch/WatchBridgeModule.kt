@@ -1176,6 +1176,9 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
             if (localPath == null && url == null) throw WearSdkException("bad_args", "缺少音频地址")
             val name = cleanText(opts.getString("name"), 40).ifEmpty { "未知歌曲" }
             val singer = cleanText(opts.getString("singer"), 40).ifEmpty { "未知歌手" }
+            // 音源代码（kg/mg/tx/wy/kw/bd/local）：随 song 元信息带给手表，播放页显示
+            val source = cleanText(if (opts.hasKey("source")) opts.getString("source") else "", 8)
+                .lowercase().replace(Regex("[^a-z0-9]"), "").ifEmpty { "local" }
             val rawId = if (opts.hasKey("id")) opts.getString("id") else null
             val id = sanitizeId(rawId)
             val givenExt = if (opts.hasKey("ext")) opts.getString("ext") else null
@@ -1257,7 +1260,7 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
                 // 整首文件的指纹：手表拿它判断「盘上那半截」是不是同一个源文件的前半截
                 val sig = "${String.format("%08x", crcOfRange(file, 0, size))}-$size"
                 val songFrame = {
-                    base("song").put("id", id).put("name", name).put("singer", singer).put("ext", ext).put("size", size)
+                    base("song").put("id", id).put("name", name).put("singer", singer).put("source", source).put("ext", ext).put("size", size)
                         .put("sig", sig)
                         .put("base", AUDIO_PCT_START).put("span", 100 - AUDIO_PCT_START)
                 }

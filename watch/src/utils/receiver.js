@@ -73,6 +73,8 @@ function notify(evt, force) {
  * 下次启动读出来就能知道「上次断在第几块」，不用连电脑抓日志。
  */
 const XFER_URI = 'internal://files/lxmusic/_xfer.json'
+/** 音源代码（kg/mg/tx/wy/kw/bd/local）：只留小写字母数字，避免脏数据进歌库 */
+const cleanSource = (s) => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)
 
 function markXfer(cur) {
   if (!cur) return
@@ -408,6 +410,7 @@ function publicEntry(it) {
     id: it.id,
     name: it.name,
     singer: it.singer,
+    source: it.source || '',
     ext: it.ext,
     size: it.size,
     uri: it.uri,
@@ -540,6 +543,7 @@ function syncLibraryWithDisk() {
           id: base,
           name: base,
           singer: '',
+          source: 'local',
           ext: ext,
           size: onDisk[uri] || 0,
           uri: uri,
@@ -594,6 +598,7 @@ function handleSong(msg, done) {
     id,
     name: P.cleanText(msg.name, 40),
     singer: P.cleanText(msg.singer, 40),
+    source: cleanSource(msg.source),
     ext,
     size,
     uri,
@@ -644,6 +649,7 @@ function handleSong(msg, done) {
         id,
         name: meta.name,
         singer: meta.singer,
+        source: meta.source || '',
         ext,
         size,
         uri,
@@ -665,6 +671,7 @@ function handleSong(msg, done) {
         id,
         name: meta.name,
         singer: meta.singer,
+        source: meta.source || '',
         ext,
         size,
         uri,
@@ -698,6 +705,7 @@ function handleSong(msg, done) {
           id,
           name: meta.name,
           singer: meta.singer,
+          source: meta.source || '',
           ext,
           size,
           uri,
@@ -956,6 +964,7 @@ function handleEnd(msg, done) {
       id: cur.id,
       name: cur.name,
       singer: cur.singer,
+      source: cur.source || '',
       ext: cur.ext,
       size: cur.size,
       uri: cur.uri,
@@ -1338,6 +1347,7 @@ export function registerDownloaded(entry, cb) {
       id: entry.id,
       name: P.cleanText(entry.name, 40) || entry.id,
       singer: P.cleanText(entry.singer, 40),
+      source: cleanSource(entry.source) || (old && old.source) || '',
       ext: ext,
       size: Number(entry.size) || 0,
       uri: P.musicUri(entry.id, ext),

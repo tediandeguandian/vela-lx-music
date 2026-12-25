@@ -701,6 +701,7 @@ export function createDownloader(deps) {
               id: s.sid,
               name: s.name,
               singer: s.singer,
+              source: String((s.item && s.item.source) || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8),
               ext: s.ext,
               size: size,
               uri: s.finalUri,

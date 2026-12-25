@@ -1,9 +1,9 @@
 <!--
-  极简手表键盘（矩形屏 QWERTY）：中文拼音（候选）+ 英文 + 空格 + 删除。
+  极简手表键盘（矩形屏 QWERTY）：中文拼音（候选，可向下展开 24 个）+ 英文 + 空格 + 删除 + 完成。
   只保留搜索框需要的功能，模板节点比原版 Vela_input_method 少很多 ——
   原版全量组件打包进页面后 home.js 超过 1MB，在手表上加载会 OOM。
   词库与拼音引擎沿用 Vela_input_method（MIT，见 LICENSE）：assets/dictionaryLoader.js + assets/dicUtil.js + assets/dictionary/。
-  事件：complete { content } 输出字符；delete 删除（拼音组合为空时）。
+  事件：complete { content } 输出字符；delete 删除（拼音组合为空时）；done 完成（先提交未选的拼音组合，再触发搜索）。
 -->
 <template>
   <div class="kb" style="height: {{ hide ? '0px' : '204px' }}; overflow: {{ hide ? 'hidden' : 'visible' }}">
@@ -19,8 +19,26 @@
               <text class="kbCand" for="{{ item in row }}" @click="onPick(item)">{{ item }}</text>
             </div>
           </scroll>
+          <div class="kbCandMore" if="{{ hasMore }}" @click="toggleCand">
+            <text class="kbCandMoreT">{{ candOpen ? '∧' : '∨' }}</text>
+          </div>
         </div>
         <img class="kbDel" src="./assets/horizontal/del.png" @click="onDel" />
+      </div>
+      <!-- 候选向下展开：覆盖在按键上方，最多 4 行 × 6 个 -->
+      <div class="kbCandPanel" if="{{ candOpen }}">
+        <div class="kbCandPLine">
+          <text class="kbCandP" for="{{ item in candR1 }}" @click="onPick(item)">{{ item }}</text>
+        </div>
+        <div class="kbCandPLine" if="{{ candR2.length }}">
+          <text class="kbCandP" for="{{ item in candR2 }}" @click="onPick(item)">{{ item }}</text>
+        </div>
+        <div class="kbCandPLine" if="{{ candR3.length }}">
+          <text class="kbCandP" for="{{ item in candR3 }}" @click="onPick(item)">{{ item }}</text>
+        </div>
+        <div class="kbCandPLine" if="{{ candR4.length }}">
+          <text class="kbCandP" for="{{ item in candR4 }}" @click="onPick(item)">{{ item }}</text>
+        </div>
       </div>
       <div class="kbRow kbRow1">
         <text class="kbKey" for="{{ item in rows[0] }}" @click="onKey(item)">{{ item }}</text>
@@ -31,6 +49,7 @@
       <div class="kbRow kbRow3">
         <text class="kbKey" for="{{ item in rows[2] }}" @click="onKey(item)">{{ item }}</text>
         <text class="kbSpace" @click="onSpace">空格</text>
+        <text class="kbDone" @click="onDone">完成</text>
       </div>
     </div>
   </div>
@@ -43,6 +62,9 @@ import { createDictionaryLoader } from './assets/dictionaryLoader.js'
 const ROW0 = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P']
 const ROW1 = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L']
 const ROW2 = ['Z', 'X', 'C', 'V', 'B', 'N', 'M']
+/** 最多给多少个候选：第一行 6 个横滑，展开后 4 行 × 6 个 */
+const CAND_MAX = 24
+const CAND_ROW = 6
 
 export default {
   props: {
@@ -55,6 +77,12 @@ export default {
     cval: '',
     composeShow: '',
     row: [],
+    candR1: [],
+    candR2: [],
+    candR3: [],
+    candR4: [],
+    hasMore: false,
+    candOpen: false,
     rows: [ROW0, ROW1, ROW2]
   },
   onInit() {
@@ -72,6 +100,12 @@ export default {
     this.cval = ''
     this.composeShow = ''
     if (this.row.length) this.row = []
+    if (this.candR1.length) this.candR1 = []
+    if (this.candR2.length) this.candR2 = []
+    if (this.candR3.length) this.candR3 = []
+    if (this.candR4.length) this.candR4 = []
+    if (this.hasMore) this.hasMore = false
+    if (this.candOpen) this.candOpen = false
     try { this._dict.release() } catch (e) {}
   },
   vibrate() {
@@ -92,12 +126,18 @@ export default {
       this.emitText(c)
     }
   },
-  /** 拼音组合变了：向词库要候选（整词在前、单字随后，最多 8 个） */
+  /** 拼音组合变了：向词库要候选（整词在前、单字随后，最多 24 个；前 6 个横滑，其余向下展开） */
   refreshCand() {
     const word = this.cval
     if (!word) {
       this.composeShow = ''
       if (this.row.length) this.row = []
+      if (this.candR1.length) this.candR1 = []
+      if (this.candR2.length) this.candR2 = []
+      if (this.candR3.length) this.candR3 = []
+      if (this.candR4.length) this.candR4 = []
+      if (this.hasMore) this.hasMore = false
+      if (this.candOpen) this.candOpen = false
       this._dict.release()
       return
     }
@@ -112,13 +152,24 @@ export default {
       const out = []
       const seen = {}
       const all = words.concat(chars)
-      for (let i = 0; i < all.length && out.length < 8; i++) {
+      for (let i = 0; i < all.length && out.length < CAND_MAX; i++) {
         const w = all[i]
         if (w && !seen[w]) { seen[w] = 1; out.push(w) }
       }
-      that.row = out
+      that.row = out.slice(0, CAND_ROW)
+      that.candR1 = out.slice(0, CAND_ROW)
+      that.candR2 = out.slice(CAND_ROW, CAND_ROW * 2)
+      that.candR3 = out.slice(CAND_ROW * 2, CAND_ROW * 3)
+      that.candR4 = out.slice(CAND_ROW * 3, CAND_ROW * 4)
+      that.hasMore = out.length > CAND_ROW
+      that.candOpen = false
       that.composeShow = String(display || ((data && data.matched) || word)) + '_'
     })
+  },
+  toggleCand() {
+    this.vibrate()
+    if (!this.hasMore) return
+    this.candOpen = !this.candOpen
   },
   onPick(t) {
     if (!t) return
@@ -147,6 +198,17 @@ export default {
       return
     }
     this.emitText(' ')
+  },
+  /** 完成：还有没选的拼音就先取第一个候选（没有候选就提交原始字母），然后通知父组件立刻搜索 */
+  onDone() {
+    this.vibrate()
+    if (this.cval) {
+      const t = (this.row && this.row.length) ? this.row[0] : this.cval
+      this.reset()
+      this.$emit('done', { content: t })
+      return
+    }
+    this.$emit('done', {})
   },
   onLang() {
     this.vibrate()
@@ -222,7 +284,7 @@ export default {
   align-items: center;
 }
 .kbCandScroll {
-  width: 300px;
+  width: 256px;
   height: 38px;
 }
 .kbCandRow {
@@ -238,6 +300,51 @@ export default {
   font-size: 23px;
   color: #FFFFFF;
   margin-right: 12px;
+}
+.kbCandMore {
+  width: 44px;
+  height: 38px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background-color: #2F3442;
+}
+.kbCandMoreT {
+  font-size: 20px;
+  color: #8ED6B2;
+}
+.kbCandPanel {
+  position: absolute;
+  left: 6px;
+  top: 68px;
+  width: 420px;
+  height: 132px;
+  border-radius: 12px;
+  background-color: #1B1E27;
+  border: 2px solid #333A4B;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.kbCandPLine {
+  width: 416px;
+  height: 31px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: 8px;
+}
+.kbCandP {
+  width: 65px;
+  height: 30px;
+  line-height: 30px;
+  font-size: 21px;
+  color: #FFFFFF;
+  text-align: center;
+  text-overflow: ellipsis;
+  lines: 1;
 }
 .kbDel {
   width: 54px;
@@ -268,7 +375,7 @@ export default {
   background-color: #262A36;
 }
 .kbSpace {
-  width: 86px;
+  width: 62px;
   height: 40px;
   margin-left: 3px;
   line-height: 40px;
@@ -277,5 +384,17 @@ export default {
   color: #C9D1E0;
   border-radius: 9px;
   background-color: #262A36;
+}
+.kbDone {
+  width: 52px;
+  height: 40px;
+  margin-left: 4px;
+  line-height: 40px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 700;
+  color: #0E1016;
+  border-radius: 9px;
+  background-color: #4DAF7C;
 }
 </style>

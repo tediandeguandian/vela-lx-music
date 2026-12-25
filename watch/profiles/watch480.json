@@ -1,0 +1,19 @@
+{
+  "id": "watch480",
+  "label": "小米手表 S5 46mm（480×480 圆屏）",
+  "tag": "S5",
+  "baseline": false,
+  "screen": {
+    "w": 480,
+    "h": 480,
+    "shape": "circle",
+    "ppi": 323
+  },
+  "stage": {
+    "scale": 0.82,
+    "x": 63,
+    "y": 29
+  },
+  "manifest": {},
+  "files": {}
+}

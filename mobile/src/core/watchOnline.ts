@@ -26,6 +26,12 @@ const LOVE_LIMIT = 200
 const cache = new Map<string, LX.Music.MusicInfoOnline>()
 const CACHE_MAX = 400
 
+/** 手表搜索分页缓存：一次 search 拿回来的一整页（各音源累计）按 20 首切片给手表翻页，避免每次翻页重新请求/重复 */
+interface SearchEntry { at: number, items: Array<Record<string, any>>, list: LX.Music.MusicInfoOnline[] }
+const searchCache = new Map<string, SearchEntry>()
+const SEARCH_CACHE_MAX = 6
+const SEARCH_CACHE_TTL = 5 * 60 * 1000
+
 let started = false
 
 const remember = (list: LX.Music.MusicInfoOnline[]) => {
@@ -63,18 +69,37 @@ const handleSearch = async(msg: any) => {
     return
   }
   try {
-    const list = await search(q, page, source as Source)
-    remember(list)
-    const items = list.slice(0, SEARCH_LIMIT).map((it) => ({
-      id: it.id,
-      name: it.name,
-      singer: it.singer,
-      source: it.source,
-      interval: (it as any).interval ?? '',
-      // 手表端落盘 id（和「我喜欢」一致）：手表拿它对照本地歌库判断「已下载」
-      sid: watchSongId(it),
-    }))
-    await reply({ type: 'online_search_res', q, items })
+    const key = source + '|' + q
+    let entry = searchCache.get(key)
+    if (entry && Date.now() - entry.at > SEARCH_CACHE_TTL) {
+      searchCache.delete(key)
+      entry = undefined
+    }
+    if (!entry) {
+      const list = await search(q, 1, source as Source)
+      remember(list)
+      const mapped = list.map((it) => ({
+        id: it.id,
+        name: it.name,
+        singer: it.singer,
+        source: it.source,
+        interval: (it as any).interval ?? '',
+        // 手表端落盘 id（和「我喜欢」一致）：手表拿它对照本地歌库判断「已下载」
+        sid: watchSongId(it),
+      }))
+      entry = { at: Date.now(), items: mapped, list }
+      searchCache.set(key, entry)
+      while (searchCache.size > SEARCH_CACHE_MAX) {
+        const oldest = searchCache.keys().next().value
+        if (oldest == null) break
+        searchCache.delete(oldest)
+      }
+    }
+    remember(entry.list)
+    const start = Math.max(0, (page - 1) * SEARCH_LIMIT)
+    const items = entry.items.slice(start, start + SEARCH_LIMIT)
+    const hasMore = entry.items.length > start + SEARCH_LIMIT
+    await reply({ type: 'online_search_res', q, items, hasMore })
   } catch (e: any) {
     const msgText = e?.message ?? '搜索失败'
     console.log('[watchOnline] search failed:', msgText)

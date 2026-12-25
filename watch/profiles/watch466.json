@@ -1,0 +1,19 @@
+{
+  "id": "watch466",
+  "label": "小米手表 S3 / S4 / S4 Sport（466×466 圆屏 326ppi）",
+  "tag": "S3_4_4S",
+  "baseline": false,
+  "screen": {
+    "w": 466,
+    "h": 466,
+    "shape": "circle",
+    "ppi": 326
+  },
+  "stage": {
+    "scale": 0.8,
+    "x": 60,
+    "y": 27
+  },
+  "manifest": {},
+  "files": {}
+}

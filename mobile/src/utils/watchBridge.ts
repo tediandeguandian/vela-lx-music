@@ -148,6 +148,8 @@ export const sendSongToWatch = async(opts: {
   localPath?: string
   name: string
   singer: string
+  /** 音源代码（kg/mg/tx/wy/kw/bd/local），手表歌库保存后在播放页显示 */
+  source?: string
   id?: string
   ext?: string
 }): Promise<{ ok: boolean, size?: number, skipped?: boolean }> => {

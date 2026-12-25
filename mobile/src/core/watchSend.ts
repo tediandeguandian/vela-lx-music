@@ -383,6 +383,7 @@ const runLocalSend = async(file: LocalAudioFile, quiet = false) => {
       localPath: file.uri,
       name,
       singer,
+      source: 'local',
       ext: file.ext || guessExt(file.name),
       // 本地文件的封面在内嵌标签里、歌词通常是同名 .lrc，交给原生侧自己找
       artFromPath: file.uri,

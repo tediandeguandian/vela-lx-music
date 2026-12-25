@@ -1,0 +1,19 @@
+{
+  "id": "watch466_41",
+  "label": "小米手表 S4 41mm / S5 41mm（466×466 圆屏 352ppi）",
+  "tag": "S4_5-41",
+  "baseline": false,
+  "screen": {
+    "w": 466,
+    "h": 466,
+    "shape": "circle",
+    "ppi": 352
+  },
+  "stage": {
+    "scale": 0.8,
+    "x": 60,
+    "y": 27
+  },
+  "manifest": {},
+  "files": {}
+}

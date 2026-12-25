@@ -1,15 +1,15 @@
 # LX Music 伴侣
 
-给小米 Vela 手表（Redmi Watch 5，432×514 方屏，Vela / HyperOS）做的一套「手机端 + 手表端」离线音乐同步方案：
+给小米 Vela 手表 / 手环（REDMI Watch 5/6 基线 432×514，另含手环 9 / 9 Pro / 10 / 11 与手表 S3 / S4 / S5 共 7 个机型 profile）做的一套「手机端 + 手表端」离线音乐同步方案：
 
 - **手机端**：在 [lyswhut/lx-music-mobile](https://github.com/lyswhut/lx-music-mobile)（LX Music 移动版，Apache-2.0）基础上修改，新增「设备」页。在线歌曲点「发送到手表」只把直链推给手表、由手表自己下载；只有从手机上传本地音乐时才走蓝牙分块通道。支持后台保活（仅传输时唤醒 CPU）、断点续传、手表端搜索/收藏/实时播放/直连下载的手机侧承接等。
-- **手表端**：小米 Vela 快应用（rpk，Redmi Watch 5 432×514），支持本地歌曲离线播放、歌词本（专辑封面模糊背景）、搜索音乐（拼音键盘）、手机收藏（我喜欢）、纯直链实时播放（不占存储）、手表直连下载（`@system.fetch` 分段 Range 落盘，含全屏进度与息屏续传）及原生返回手势。
+- **手表端**：小米 Vela 快应用（rpk），支持本地歌曲离线播放、歌词本（专辑封面模糊背景）、搜索音乐（拼音键盘）、手机收藏（我喜欢）、纯直链实时播放（不占存储）、手表直连下载（`@system.fetch` 分段 Range 落盘，含全屏进度与息屏续传）及原生返回手势。源码以 432×514 为设计画布，通过 `watch/profiles/*.json` 按机型 profile 物化，分别构建 7 款手表 / 手环的独立 rpk（包名不变，文件名带机型段）。
 
 ## 目录结构
 
 ```
-mobile/    手机端（React Native，基于 lx-music-mobile 的修改版，versionName 1.0.0-beta.x）
-watch/     手表端（Vela 快应用，JavaScript，versionName 1.0.0-beta.x）
+mobile/    手机端（React Native，基于 lx-music-mobile 的修改版，versionName 0.0.5）
+watch/     手表端（Vela 快应用，JavaScript，versionName 0.0.5，含 7 个机型 profile）
 ```
 
 ## 手机端相对上游的主要改动
@@ -20,7 +20,7 @@ watch/     手表端（Vela 快应用，JavaScript，versionName 1.0.0-beta.x）
 - **后台保活**：前台服务常驻（不连手表也可开启），空闲不持唤醒锁、空闲看门狗休眠不再 ping 手表；打开 App 自动连接手表并持续重试
 - **手表搜索/收藏/在线播放**：手机侧统一用本机洛雪 `search()` 与 `getMusicUrl()` 承接手表请求；手表端搜索支持拼音键盘输入
 - 新增 **单曲下载**：可导出到用户自选目录
-- 版本策略：从 `1.0.0-beta.1` 起步，默认只发 beta 包；APK 只构建 arm64-v8a，文件名不带 ABI 后缀
+- 版本策略：当前版本 `0.0.5`（手机 / 手表 versionCode 均为 100）；APK 只构建 arm64-v8a，文件名不带 ABI 后缀
 - 主题背景图改为 WebP 并裁剪多语言资源，减小安装包体积
 
 手机端完整说明见 [mobile/README.md](mobile/README.md)（上游 README）。
@@ -38,7 +38,7 @@ watch/     手表端（Vela 快应用，JavaScript，versionName 1.0.0-beta.x）
   - `android/app/libs/xms-wearable-lib_1.4_release.aar` 是小米穿戴开放平台的 SDK，不在本仓库分发，请自行从开放平台下载后放到该目录。
   - `android/app/src/main/assets/index.android.bundle` 为构建时生成，不入库。
 
-- **手表端**（`watch/`）：`npm install` → `npm test` → `npm run release`（需要 `sign/release/` 下的发行证书，证书不入库，且必须与手机端同源签名）。
+- **手表端**（`watch/`）：`npm install` → `npm test` → `npm run release`（仅 rw432 基线）或 `npm run release:profiles`（7 个机型各出一个 rpk，按 `watch/profiles/*.json` 物化）；需要 `sign/release/` 下的发行证书，证书不入库，且必须与手机端同源签名。
 
 **本仓库只放源码，不放构建产物**：APK / rpk 不提交到仓库；CI 打包流水线由单独的私有仓库维护，也不在本仓库内。
 

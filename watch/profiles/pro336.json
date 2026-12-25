@@ -1,0 +1,19 @@
+{
+  "id": "pro336",
+  "label": "小米手环 9 Pro / 10 Pro（336×480 矩形屏）",
+  "tag": "pro",
+  "baseline": false,
+  "screen": {
+    "w": 336,
+    "h": 480,
+    "shape": "rect",
+    "ppi": 323
+  },
+  "stage": {
+    "scale": 0.778,
+    "x": 0,
+    "y": 40
+  },
+  "manifest": {},
+  "files": {}
+}

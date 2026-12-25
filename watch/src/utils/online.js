@@ -247,8 +247,8 @@ function onMessage(msg) {
       S.searchErr = msg.err || ''
       if (S.searchAppend) S.searchItems = S.searchItems.concat(items)
       else S.searchItems = items
-      // 满一页才认为可能还有下一页；出错/半页就到底了
-      S.searchHasMore = !msg.err && items.length >= SEARCH_PAGE
+      // 手机端明确给了 hasMore 就听它的（分页缓存切片）；否则退回「满一页才认为还有下一页」
+      S.searchHasMore = typeof msg.hasMore === 'boolean' ? (!msg.err && msg.hasMore) : (!msg.err && items.length >= SEARCH_PAGE)
       S.searchAppend = false
       searchStamp()
       notify()

@@ -1,0 +1,20 @@
+{
+  "id": "band9",
+  "label": "小米手环 9（192×490 胶囊屏，Vela 4）",
+  "tag": "band9",
+  "baseline": false,
+  "screen": {
+    "w": 192,
+    "h": 490,
+    "shape": "pill-shaped",
+    "cap": 48,
+    "ppi": 282
+  },
+  "stage": {
+    "scale": 0.444,
+    "x": 0,
+    "y": 131
+  },
+  "manifest": {},
+  "files": {}
+}

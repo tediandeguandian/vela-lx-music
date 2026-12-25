@@ -1,0 +1,19 @@
+{
+  "id": "rw432",
+  "label": "REDMI Watch 5 / 5 eSIM / 6（432×514 方屏）",
+  "tag": "",
+  "baseline": true,
+  "screen": {
+    "w": 432,
+    "h": 514,
+    "shape": "rect",
+    "ppi": 325
+  },
+  "stage": {
+    "scale": 1,
+    "x": 0,
+    "y": 0
+  },
+  "manifest": {},
+  "files": {}
+}

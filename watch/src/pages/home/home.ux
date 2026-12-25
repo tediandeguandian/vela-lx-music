@@ -2,6 +2,8 @@
 <template>
   <!-- 返回手势：@touch* 自己算位移（@swipe 在列表上有滚动条时不触发，且会与触摸识别重复触发） -->
   <div class="page" @touchstart="onTouchStart" @touchmove="onTouchMove" @touchend="onTouchEnd">
+    <!-- 432×514 设计画布：构建期按设备 profile 生成 .stage 的缩放/偏移（见 tools/apply-profile.mjs） -->
+    <div class="stage">
     <!-- ==================== 列表视图 ==================== -->
     <div class="view" if="{{ view === 'list' }}">
       <div class="lBack" @click="handleBack">
@@ -119,17 +121,20 @@
       <div class="nHead" if="{{ !lyricOn }}" @click="toggleLyric">
         <text class="nTitle">{{ hasNow ? nowTitle : 'LX 音乐' }}</text>
         <text class="nSinger">{{ hasNow ? nowSinger : '点播放键播放本地歌曲' }}</text>
+        <div class="nSrc" if="{{ hasNow && nowSource }}">
+          <text class="nSrcT">{{ nowSource }}</text>
+        </div>
         <text class="nHint">点击歌曲名称可进入歌词页</text>
       </div>
 
-      <!-- 专辑封面大图：占据原「上一首 / 播放键 / 下一首」的中间位置 -->
-      <div class="nArt" if="{{ !lyricOn }}">
+      <!-- 专辑封面大图：占据原「上一首 / 播放键 / 下一首」的中间位置；点封面也进播放页 -->
+      <div class="nArt" if="{{ !lyricOn }}" @click="toPlayer">
         <img class="nArtPh" src="/common/ic_note.png" />
         <img class="nArtImg" if="{{ coverUri }}" src="{{ coverUri }}" />
       </div>
 
-      <!-- 歌词本（点顶部标题或此处回封面） -->
-      <div class="lyHead" if="{{ lyricOn }}" @click="toggleLyric">
+      <!-- 歌词本（点顶部标题或封面回到歌曲播放页） -->
+      <div class="lyHead" if="{{ lyricOn }}" @click="toPlayer">
         <div class="lyCoverBox">
           <img class="lyCover" src="/common/ic_note.png" />
           <img class="lyCoverOn" if="{{ coverUri }}" src="{{ coverUri }}" />
@@ -258,10 +263,15 @@
         <img class="pBackIc" src="/common/ic_back.png" />
       </div>
       <text class="hTitle">搜索音乐</text>
-      <div class="srBox {{ kbOn ? 'srBoxOn' : '' }}" @click="openKb">
+      <div class="srBox {{ kbOn ? 'srBoxOn' : '' }}">
         <img class="srIc" src="/common/ic_m_search.png" />
-        <text class="srKw" if="{{ searchInput }}">{{ searchInput }}</text>
-        <text class="srPh" if="{{ !searchInput }}">点这里输入歌名 / 歌手</text>
+        <div class="srTap" @click="openKb">
+          <text class="srKw" if="{{ searchInput }}">{{ searchInput }}</text>
+          <text class="srPh" if="{{ !searchInput }}">点这里输入歌名 / 歌手</text>
+        </div>
+        <div class="srCheck" if="{{ searchInput }}" @click="finishSearch">
+          <text class="srCheckT">✓</text>
+        </div>
         <div class="srClear" if="{{ searchInput }}" @click="clearSearch">
           <text class="srClearT">×</text>
         </div>
@@ -293,7 +303,7 @@
         <list-item type="pad" class="pad" style="height: 24px"></list-item>
       </list>
       <input-method hide="{{ !kbOn }}" vibratemode="short"
-        @complete="onSearchInput" @delete="onSearchDel"></input-method>
+        @complete="onSearchInput" @delete="onSearchDel" @done="onSearchDone"></input-method>
     </div>
 
     <!-- ==================== 音量视图 ==================== -->
@@ -340,6 +350,7 @@
       <text class="diagT">{{ diag }}</text>
       <text class="diagH">点一下关闭</text>
     </div>
+    </div>
   </div>
 </template>
 
@@ -349,6 +360,15 @@
   height: 514px;
   background-color: #0E1016;
   overflow: hidden;
+}
+/* 设计画布：profile 构建期覆盖 left/top/transform（缩放整页以适配不同屏幕） */
+.stage {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 432px;
+  height: 514px;
+  transform-origin: 0 0;
 }
 .view {
   position: absolute;
@@ -596,8 +616,13 @@
   height: 26px;
   margin-right: 10px;
 }
+.srTap {
+  width: 246px;
+  height: 44px;
+  justify-content: center;
+}
 .srKw {
-  width: 258px;
+  width: 240px;
   height: 38px;
   line-height: 38px;
   font-size: 19px;
@@ -606,13 +631,29 @@
   lines: 1;
 }
 .srPh {
-  width: 258px;
+  width: 240px;
   height: 38px;
   line-height: 38px;
   font-size: 17px;
   color: #6F7A8E;
   text-overflow: ellipsis;
   lines: 1;
+}
+.srCheck {
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  background-color: #4DAF7C;
+  align-items: center;
+  justify-content: center;
+  margin-right: 6px;
+}
+.srCheckT {
+  font-size: 23px;
+  font-weight: 700;
+  color: #0E1016;
+  height: 34px;
+  line-height: 30px;
 }
 .srClear {
   width: 44px;
@@ -1112,9 +1153,9 @@
 }
 .nTitle {
   width: 376px;
-  height: 34px;
-  line-height: 34px;
-  font-size: 25px;
+  height: 29px;
+  line-height: 29px;
+  font-size: 23px;
   font-weight: 700;
   color: #FFFFFF;
   text-align: center;
@@ -1122,23 +1163,42 @@
   text-overflow: ellipsis;
 }
 .nSinger {
-  margin-top: 2px;
+  margin-top: 1px;
   width: 376px;
-  height: 22px;
-  line-height: 22px;
+  height: 20px;
+  line-height: 20px;
   font-size: 14px;
   color: rgba(255, 255, 255, 0.66);
   text-align: center;
   lines: 1;
   text-overflow: ellipsis;
 }
+/* 歌手下方的音源小标签（和手机端列表一样显示 kg / mg / tx…） */
+.nSrc {
+  margin-top: 2px;
+  min-width: 34px;
+  height: 16px;
+  padding-left: 5px;
+  padding-right: 5px;
+  border-radius: 4px;
+  background-color: rgba(77, 175, 124, 0.2);
+  align-items: center;
+  justify-content: center;
+}
+.nSrcT {
+  height: 16px;
+  line-height: 15px;
+  font-size: 10px;
+  color: #8ED6B2;
+  text-align: center;
+}
 /* 歌曲名下方的灰色操作提示 */
 .nHint {
-  margin-top: 4px;
+  margin-top: 2px;
   width: 376px;
-  height: 18px;
-  line-height: 18px;
-  font-size: 12px;
+  height: 15px;
+  line-height: 15px;
+  font-size: 11px;
   color: #9AA3B2;
   text-align: center;
   lines: 1;
@@ -1175,7 +1235,7 @@
 .nCtrl {
   position: absolute;
   left: 0px;
-  top: 388px;
+  top: 378px;
   width: 432px;
   height: 46px;
   flex-direction: row;
@@ -1209,7 +1269,7 @@
   height: 22px;
 }
 .nBar {
-  top: 360px;
+  top: 346px;
   left: 28px;
   width: 376px;
   height: 5px;
@@ -1221,7 +1281,7 @@
   background-color: #4DAF7C;
 }
 .nCur {
-  top: 370px;
+  top: 356px;
   left: 28px;
   height: 18px;
   line-height: 18px;
@@ -1229,7 +1289,7 @@
   color: rgba(255, 255, 255, 0.55);
 }
 .nDur {
-  top: 370px;
+  top: 356px;
   left: 298px;
   width: 106px;
   height: 18px;
@@ -1241,7 +1301,7 @@
 .nBottom {
   position: absolute;
   left: 0px;
-  top: 434px;
+  top: 430px;
   width: 432px;
   height: 40px;
   flex-direction: row;
@@ -1617,6 +1677,11 @@ const VOLUME_URI = MUSIC_DIR + 'volume.txt'
 const FAV_URI = MUSIC_DIR + 'fav.json'
 // 手机端「我的收藏」上次拉到的列表（断线时也能看到）
 const LOVE_URI = MUSIC_DIR + 'love.json'
+// 上次播放的歌曲（只用于冷启动恢复展示，不自动播放）
+const LAST_URI = MUSIC_DIR + 'last.json'
+
+/** 音源代码：kg / mg / tx / wy / kw / bd / local，和手机端列表标签一致 */
+const sourceCode = (s) => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)
 
 /** @system.power 在部分固件上可能不存在，取不到就降级 */
 const loadPower = () => {
@@ -1715,7 +1780,7 @@ export default {
     inkLeft: 0,
     inkFont: 19,
     lyW: 372,
-    ver: '1.0.0-beta.21'
+    ver: '0.0.5'
   },
 
   onInit() {
@@ -1752,6 +1817,11 @@ export default {
     this._linkPrev = 0
     this._online = null
     this._streamMode = false
+    // 上次播放恢复：懒读盘一次；_restoring 期间禁止 resetNow/再次恢复互相打断
+    this._lastInfo = null
+    this._lastApplied = false
+    this._restoring = false
+    this._restored = false
     this._urlRetry = 0
     this._urlBusy = false
     this._metaAt = 0
@@ -1780,6 +1850,7 @@ export default {
     this.loadVolume()
     this.loadFav()
     this.loadLove()
+    this.loadLast()
     try {
       online.init()
       this._onlineUnsub = online.subscribe((st) => this.onOnline(st))
@@ -2362,11 +2433,14 @@ export default {
         uri: it.uri,
         title: it.name || '未知歌曲',
         singer: singer || '未知歌手',
+        source: sourceCode(it.source || ''),
         sub: sub,
         size: it.size
       })
     }
     this.songs = mapped
+    // 冷启动显示「上一次播放的歌曲」：等歌库读盘完成后再恢复，不自动播放
+    try { this.tryRestoreLast() } catch (e) {}
 
     const t = st.transfer
     if (t) {
@@ -2478,6 +2552,9 @@ export default {
   },
 
   resetNow() {
+    this._lastInfo = null
+    this._restored = false
+    this.clearLast()
     this._lyRetryFor = ''
     this._ended = false
     this.wantPlay = false
@@ -2486,6 +2563,7 @@ export default {
     this.nowId = ''
     this.nowTitle = '未在播放'
     this.nowSinger = ''
+    this.nowSource = ''
     this._uri = ''
     this._online = null
     this._streamMode = false
@@ -2542,6 +2620,7 @@ export default {
     this.nowId = item.id
     this.nowTitle = item.title
     this.nowSinger = item.singer
+    this.nowSource = sourceCode(item.source || '')
     this.hasNow = true
     this.playing = true
     this.isFav = !!(this._favSet && this._favSet[item.id])
@@ -2552,6 +2631,8 @@ export default {
     this.durText = '--:--'
     this.view = 'player'
     this.listPad = 96
+    this._restored = true
+    this.saveLast({ id: item.id, title: item.title, singer: item.singer, source: this.nowSource, online: null })
     this.loadAssets(item.id)
 
     this.wantPlay = true
@@ -2605,6 +2686,7 @@ export default {
     this.nowId = item.sid || item.id || ''
     this.nowTitle = item.title || item.name || '未知歌曲'
     this.nowSinger = item.singer || '未知歌手'
+    this.nowSource = sourceCode(item.source || '')
     this.hasNow = true
     this.playing = false
     this.wantPlay = false
@@ -2618,6 +2700,21 @@ export default {
     this._streamBack = this.view
     this.view = 'player'
     this.listPad = 96
+    this._restored = true
+    this.saveLast({
+      id: this.nowId,
+      title: this.nowTitle,
+      singer: this.nowSinger,
+      source: this.nowSource,
+      online: {
+        id: item.id || '',
+        sid: item.sid || this.nowId,
+        source: item.source || '',
+        name: item.name || item.title || this.nowTitle,
+        interval: item.interval || ''
+      },
+      onlineList: this._onlineList
+    })
     this._uri = ''
     try { audio.stop() } catch (e) {}
     try { prompt.showToast({ message: '正在向手机取播放地址…', duration: 1200 }) } catch (e) {}
@@ -2653,6 +2750,11 @@ export default {
       this.playing = false
     } else {
       this._clockAt = Date.now() - this.curRaw * 1000
+      if (!this._uri && this._online) {
+        // 冷启动恢复展示的在线歌：点播放才真正向手机取直链开播
+        this.startStream(this._online)
+        return
+      }
       this.resumePlay()
     }
   },
@@ -2663,6 +2765,7 @@ export default {
     this.playing = true
     this.wantPlay = true
     this._err = 0
+    if (!this._timer) this.startPolling()
     const keep = this.curRaw
     try { audio.play() } catch (e) {}
     setTimeout(() => {
@@ -2740,6 +2843,120 @@ export default {
     this.playing = false
     this.curText = this.durRaw > 0 ? formatTime(this.durRaw) : this.curText
     this.pctW = 376
+  },
+
+  /* ---------------- 上次播放（仅恢复展示，不自动播放） ---------------- */
+  saveLast(entry) {
+    if (!entry || !entry.id) return
+    try {
+      const data = Object.assign({ v: 1, ts: Date.now() }, entry)
+      this._lastInfo = data
+      fsWriteText(LAST_URI, JSON.stringify(data), () => {})
+    } catch (e) {}
+  },
+
+  clearLast() {
+    try { fsWriteText(LAST_URI, '', () => {}) } catch (e) {}
+  },
+
+  loadLast() {
+    if (this._lastApplied) return
+    this._lastApplied = true
+    fsReadText(LAST_URI, (text) => {
+      const raw = String(text == null ? '' : text).trim()
+      if (!raw) return
+      try {
+        const info = JSON.parse(raw)
+        if (info && info.id && info.title) {
+          this._lastInfo = info
+          this.tryRestoreLast()
+        }
+      } catch (e) {}
+    })
+  },
+
+  /** 歌库读盘完成后，把上次播放的歌填回播放页（不自动播放；在线歌点播放时才取直链） */
+  tryRestoreLast() {
+    if (this._restoring) return
+    if (this._restored || this.hasNow) return
+    const info = this._lastInfo
+    if (!info || !info.id || !info.title) return
+    let st = null
+    try { st = getState() } catch (e) {}
+    if (!st || !st.libraryLoaded) return
+    const list = st.library || []
+    this._restoring = true
+    try {
+      if (info.online && info.online.id) {
+        const o = info.online
+        const item = {
+          id: o.id,
+          sid: o.sid || info.id,
+          source: o.source || '',
+          name: o.name || info.title,
+          interval: o.interval || '',
+          title: info.title,
+          singer: info.singer || '未知歌手'
+        }
+        this._restored = true
+        this._online = item
+        this._streamMode = true
+        this._onlineList = info.onlineList || 'love'
+        this.playIndex = -1
+        this.nowId = info.id
+        this.nowTitle = info.title
+        this.nowSinger = info.singer || '未知歌手'
+        this.nowSource = sourceCode(o.source || info.source || '')
+        this.hasNow = true
+        this.playing = false
+        this.wantPlay = false
+        this.isFav = !!(this._favSet && this._favSet[this.nowId])
+        this.curRaw = 0
+        this.durRaw = 0
+        this.pctW = 0
+        this.curText = '00:00'
+        this.durText = '--:--'
+        this.listPad = 96
+        this._uri = ''
+        this.loadAssets(this.nowId)
+        return
+      }
+      let found = null
+      let idx = -1
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].id === info.id) { found = list[i]; idx = i; break }
+      }
+      // 本地歌已被删掉：清掉记录，回到空播放页
+      if (!found) {
+        this.clearLast()
+        this._lastInfo = null
+        return
+      }
+      const singer = found.singer || ''
+      this._restored = true
+      this._online = null
+      this._streamMode = false
+      this._onlineList = ''
+      this.playIndex = idx
+      this.nowId = found.id
+      this.nowTitle = found.name || info.title
+      this.nowSinger = singer || '未知歌手'
+      this.nowSource = sourceCode(found.source || info.source || '')
+      this.hasNow = true
+      this.playing = false
+      this.wantPlay = false
+      this.isFav = !!(this._favSet && this._favSet[this.nowId])
+      this.curRaw = 0
+      this.durRaw = 0
+      this.pctW = 0
+      this.curText = '00:00'
+      this.durText = '--:--'
+      this.listPad = 96
+      this._uri = this.normUri(found.uri)
+      this.loadAssets(this.nowId)
+    } finally {
+      this._restoring = false
+    }
   },
 
   /* ---------------- 音量 ---------------- */
@@ -3313,6 +3530,26 @@ export default {
     this.kbOn = true
   },
 
+  /** 点输入框右侧 ✓ / 键盘「完成」：收起键盘并立刻搜索当前关键字 */
+  finishSearch() {
+    this.cancelSearchTimer()
+    this.kbOn = false
+    const q = String(this.searchInput || '').trim()
+    if (!q) { this.refreshSearchTip(); return }
+    this.doSearch()
+  },
+
+  onSearchDone(e) {
+    const t = String((e && e.detail && e.detail.content) || '')
+    if (t) {
+      let v = String(this.searchInput || '') + t
+      if (v.length > 30) v = v.slice(0, 30)
+      this.searchInput = v
+      this._searchErr = ''
+    }
+    this.finishSearch()
+  },
+
   cancelSearchTimer() {
     if (this._searchTimer) {
       clearTimeout(this._searchTimer)
@@ -3387,6 +3624,7 @@ export default {
     if (this.link !== 1) {
       this.searchBusy = false
       this.refreshSearchTip()
+      try { prompt.showToast({ message: '手机未连接，搜索需要先把手机连上手表', duration: 2000 }) } catch (e) {}
       return
     }
     // 先把旧结果清掉，避免新词下面还挂着旧列表；忙碌提示由 refreshSearchTip 给
@@ -3463,7 +3701,7 @@ export default {
       const s = this.songs[i]
       if (!set[s.id] || seen[s.id]) continue
       seen[s.id] = 1
-      out.push({ id: s.id, sid: s.id, source: '', title: s.title, singer: s.singer, sub: s.sub, done: true })
+      out.push({ id: s.id, sid: s.id, source: s.source || '', title: s.title, singer: s.singer, sub: s.sub, done: true })
     }
     this.loveSongs = out
     this.isFav = !!(this.nowId && set[this.nowId])
@@ -3678,6 +3916,8 @@ export default {
   },
 
   toPlayer() {
+    this.lyricOn = false
+    this.kbOn = false
     this.view = 'player'
   },
 
