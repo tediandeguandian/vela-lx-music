@@ -5,14 +5,14 @@
     "name": "洛雪音乐",
     "description": "LX Music・离线音乐库\n\n把手机歌单，装进你手腕上那块屏幕。\n\n离线播放・封面歌词随歌同步・圆屏适配・多机型可选\n\nLX Music 伴侣是给小米 Vela 手表打造的离线音乐快应用：在手机端选歌，一键把歌曲连同专辑封面、模糊背景和 LRC 歌词传到手表本地；手机不在身边、断网也能独立播放。支持歌词逐字高亮、本地歌曲、收藏、全部歌单、圆屏拼音键盘搜索、音量调节、删除二次确认与原生返回手势，也支持手表直连下载和纯直链实时播放。已适配小米手表 S3、S4、S4 Sport、S4 15 周年纪念版、S4、S5 41mm、S5 46mm，以及 REDMI Watch 5、5 eSIM、6。\n需配合手机端 LX Music 伴侣 App 传歌使用，手机端app可在官网下载。",
     "preview": [
-      "media/预览图1-方屏离线播放.webp",
-      "media/预览图2-方屏歌词歌单.webp",
-      "media/预览图3-圆屏播放歌词.webp",
-      "media/预览图4-圆屏拼音搜歌.webp",
-      "media/预览图5-支持机型一览.webp"
+      "media/洛雪音乐🌟🌟🌟 (5).webp",
+      "media/洛雪音乐🌟🌟🌟 (6).webp",
+      "media/洛雪音乐🌟🌟🌟 (7).webp",
+      "media/洛雪音乐🌟🌟🌟 (8).webp",
+      "media/洛雪音乐🌟🌟🌟 (9).webp"
     ],
     "icon": "media/洛雪音乐🌟🌟🌟.png",
-    "cover": "media/封面图-3x2.webp",
+    "cover": "media/洛雪音乐🌟🌟🌟.webp",
     "author": [
       {
         "name": "tddgd",
