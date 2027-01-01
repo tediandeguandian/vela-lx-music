@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LX Music 伴侣 · AstroBox 插件</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="hero">
+      <div class="brand">
+        <div class="logo" aria-hidden="true"><img id="pluginLogo" class="logo-img" alt="LX Music 伴侣"></div>
+        <div>
+          <div class="eyebrow">AstroBox 插件</div>
+          <h1>LX Music 伴侣 <span class="muted" id="pluginVersion" style="font-size:12px;font-weight:500"></span></h1>
+        </div>
+      </div>
+      <div class="status-pill" id="statusPill"><span class="dot"></span><span id="statusText">正在连接 AstroBox…</span></div>
+    </header>
+
+    <main class="content">
+      <section class="card hero-card">
+        <div class="hero-copy">
+          <h2>不用 Android 手机，<br>也能让手表在线听歌。</h2>
+          <p>本插件代替手机端，为手表上的 LX Music 伴侣提供<strong>在线搜索、在线播放、下载到本地、封面与歌词</strong>。手表端无需修改。</p>
+        </div>
+        <div class="steps">
+          <div class="step"><span class="num">1</span><div><strong>安装插件</strong><small>在 AstroBox 导入本插件并保持运行</small></div></div>
+          <div class="step"><span class="num">2</span><div><strong>连接手表</strong><small>在 AstroBox 连接手表，打开手表上的 LX Music 伴侣</small></div></div>
+          <div class="step"><span class="num">3</span><div><strong>开始点歌</strong><small>在手表搜索页搜歌，点歌实时播放或下载到本地</small></div></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h3>连接状态</h3>
+            <p class="muted">插件只接收已连接的手表上「LX Music 伴侣」发来的消息。</p>
+          </div>
+          <button class="btn ghost" id="refreshBtn" type="button">刷新手表连接</button>
+        </div>
+        <div id="deviceList" class="device-list"></div>
+        <div class="config-row">
+          <label for="sourceSelect"><strong>歌曲来源</strong><small>搜索时优先使用的音乐来源；每首歌都会标明来源</small></label>
+          <select id="sourceSelect">
+            <option value="all">全部来源（酷我 + 网易云 + 酷狗 + QQ音乐 + 咪咕）</option>
+            <option value="kw">酷我音乐</option>
+            <option value="wy">网易云音乐</option>
+            <option value="kg">酷狗音乐</option>
+            <option value="tx">QQ音乐</option>
+            <option value="mg">咪咕音乐</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h3>手表已有歌曲</h3>
+            <p class="muted">查看手表里已经下载的歌曲，搜索时会自动标记出来，避免重复下载。<br><span class="warn-note">需要先在手表上打开 LX Music 伴侣，才能读取手表里的歌曲。</span></p>
+          </div>
+          <button class="btn ghost" id="readWatchBtn" type="button">读取手表歌曲</button>
+        </div>
+        <div class="search-status muted" id="watchLibStatus">点击「读取手表歌曲」查看手表里已下载的歌（需先打开手表端 LX Music 伴侣）。</div>
+        <div class="result-list" id="watchLibList"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h3>在线搜索</h3>
+            <p class="muted">搜索歌曲后点击「下载到手表」，歌曲就会发送到连接的手表上保存；每首歌右侧会标明它的来源。</p>
+          </div>
+        </div>
+        <form class="search-form" id="searchForm">
+          <input id="searchInput" type="search" placeholder="输入歌名或歌手，例如：晴天 周杰伦" autocomplete="off" />
+          <button class="btn primary" id="searchBtn" type="button">搜索</button>
+        </form>
+        <div class="search-status muted" id="searchStatus">输入歌名或歌手后点击「搜索」</div>
+        <div class="result-list" id="resultList"></div>
+        <div class="resolve-box" id="resolveBox" hidden></div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h3>最近动态</h3>
+            <p class="muted">手表发来的请求与插件的处理结果。</p>
+          </div>
+          <button class="btn ghost small" id="clearLogsBtn" type="button">清空</button>
+        </div>
+        <ul class="log-list" id="logList"><li class="muted">暂无记录</li></ul>
+      </section>
+
+      <section class="card note-card">
+        <h3>插件版与手机端 APK 的区别</h3>
+        <ul>
+          <li><strong>插件已支持：</strong>手表在线搜索、在线播放、下载到手表，以及同步封面与歌词（在线歌曲）。</li>
+          <li><strong>需要换用 APK：</strong>同步洛雪「我喜欢」收藏、把手机里的本地音乐传到手表、给手表已有歌曲补传封面/歌词、为在线歌曲生成专辑模糊背景。</li>
+          <li><strong>在线播放背景：</strong>插件版暂用默认底图；需要按专辑封面生成模糊背景时，请使用手机端 APK。</li>
+          <li><strong>版权说明：</strong>在线歌曲来自公开网络来源，部分歌曲可能因版权或地区限制无法播放，属正常现象。</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="foot">LX Music 伴侣 · By tddgd · 官网 <a href="https://shuwang.dpdns.org" target="_blank" rel="noreferrer">shuwang.dpdns.org</a></footer>
+  </div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

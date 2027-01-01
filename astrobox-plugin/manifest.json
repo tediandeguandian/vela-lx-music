@@ -1,0 +1,20 @@
+{
+  "name": "LX Music 伴侣",
+  "version": "0.0.6",
+  "description": "让手表上的 LX Music 伴侣也能在线搜歌、播放音乐和下载歌曲，支持酷我音乐、网易云音乐、酷狗音乐、QQ音乐、咪咕音乐等来源",
+  "author": "tddgd",
+  "website": "https://shuwang.dpdns.org",
+  "icon": "icon.png",
+  "api_level": 5,
+  "wasi_version": 2,
+  "runtime": "component",
+  "entry": "plugin.wasm",
+  "web_entry": "web/panel.html",
+  "permissions": [
+    "device",
+    "register_interconnect_recv",
+    "interconnect",
+    "socket.tcp"
+  ],
+  "additional_files": []
+}

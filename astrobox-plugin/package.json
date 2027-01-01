@@ -1,0 +1,20 @@
+{
+  "name": "lx-music-astrobox-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AstroBox V5 plugin for LX Music 伴侣 watch app",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "bundle": "node scripts/build.mjs --bundle-only",
+    "package": "node scripts/build.mjs --package"
+  },
+  "devDependencies": {
+    "@astrobox/plugin-v5": "file:../.build/astrobox-src/AstroBox-NG-Module-PluginSystem/sdk/v5",
+    "esbuild": "^0.25.0"
+  },
+  "dependencies": {
+    "jpeg-js": "^0.4.4"
+  }
+}
