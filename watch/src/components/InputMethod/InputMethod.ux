@@ -6,8 +6,55 @@
   事件：complete { content } 输出字符；delete 删除（拼音组合为空时）；done 完成（先提交未选的拼音组合，再触发搜索）。
 -->
 <template>
-  <div class="kb" style="height: {{ hide ? '0px' : '204px' }}; overflow: {{ hide ? 'hidden' : 'visible' }}">
-    <div if="{{ !hide }}" class="kbIn">
+  <div class="kb" style="height: {{ hide ? '0px' : kbh + 'px' }}; overflow: {{ hide ? 'hidden' : 'visible' }}">
+    <div if="{{ !hide }}" class="kbIn {{ arc ? 'kbInArc' : '' }}">
+      <!-- ===== 手环 10/11 弧形圆键键盘（参考 MiBandBox band10 键盘）：完成栏 + 拼音行 + 控制行 + 候选胶囊 + 三排错位圆键 ===== -->
+      <div if="{{ arc }}" class="kbArc">
+        <div class="kbATop" @click="onDone"><text class="kbATopT">完成</text></div>
+        <text class="kbACompose" if="{{ composeShow }}">{{ composeShow }}</text>
+        <div class="kbABody">
+          <div class="kbACtl">
+            <div class="kbALang" @click="onLang"><text class="kbALangT">{{ lang === 'cn' ? '中' : 'EN' }}</text></div>
+            <div class="kbASpace" @click="onSpace"><text class="kbASpaceT">空格</text></div>
+            <div class="kbAPage" @click="toggleArcPage"><text class="kbAPageT">{{ arcPage === 0 ? '下页' : '上页' }}</text></div>
+            <div class="kbADel" @click="onDel"><img class="kbADelIc" src="./assets/horizontal/del.png" /></div>
+          </div>
+          <div class="kbACandBox">
+            <div class="kbACandRow">
+              <text class="kbACand" for="{{ item in arcCand }}" @click="onPick(item)">{{ item }}</text>
+              <text class="kbACandHint" if="{{ !arcCand.length }}">{{ lang === 'cn' ? '输入拼音…' : '输入英文…' }}</text>
+            </div>
+            <div class="kbACandMore" if="{{ hasMore }}" @click="toggleCand">
+              <text class="kbACandMoreT">{{ candOpen ? '∧' : '∨' }}</text>
+            </div>
+          </div>
+          <div class="kbAKeys">
+            <div class="kbARow kbARow1">
+              <text class="kbAKey" for="{{ item in arcRows[0] }}" @click="onKey(item)">{{ item }}</text>
+            </div>
+            <div class="kbARow kbARow2">
+              <text class="kbAKey" for="{{ item in arcRows[1] }}" @click="onKey(item)">{{ item }}</text>
+            </div>
+            <div class="kbARow kbARow3">
+              <text class="kbAKey" for="{{ item in arcRows[2] }}" @click="onKey(item)">{{ item }}</text>
+            </div>
+            <div class="kbARow kbARow4">
+              <text class="kbAKey" for="{{ item in arcRows[3] }}" @click="onKey(item)">{{ item }}</text>
+            </div>
+          </div>
+          <div class="kbADown" if="{{ candOpen }}">
+            <scroll class="kbADownScroll" scroll-y="{{ true }}">
+              <div class="kbADownGrid">
+                <text class="kbADownT" for="{{ item in candAll }}" @click="onPick(item)">{{ item }}</text>
+              </div>
+            </scroll>
+            <div class="kbADownBar" @click="toggleCand"><text class="kbADownBarT">收起候选</text></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== 矩形屏 / 圆屏默认键盘 ===== -->
+      <div if="{{ !arc }}" class="kbGrid">
       <text class="kbCompose" if="{{ composeShow }}">{{ composeShow }}</text>
       <div class="kbBar">
         <div class="kbLang" @click="onLang">
@@ -25,21 +72,6 @@
         </div>
         <img class="kbDel" src="./assets/horizontal/del.png" @click="onDel" />
       </div>
-      <!-- 候选向下展开：覆盖在按键上方，最多 4 行 × 6 个 -->
-      <div class="kbCandPanel" if="{{ candOpen }}">
-        <div class="kbCandPLine">
-          <text class="kbCandP" for="{{ item in candR1 }}" @click="onPick(item)">{{ item }}</text>
-        </div>
-        <div class="kbCandPLine" if="{{ candR2.length }}">
-          <text class="kbCandP" for="{{ item in candR2 }}" @click="onPick(item)">{{ item }}</text>
-        </div>
-        <div class="kbCandPLine" if="{{ candR3.length }}">
-          <text class="kbCandP" for="{{ item in candR3 }}" @click="onPick(item)">{{ item }}</text>
-        </div>
-        <div class="kbCandPLine" if="{{ candR4.length }}">
-          <text class="kbCandP" for="{{ item in candR4 }}" @click="onPick(item)">{{ item }}</text>
-        </div>
-      </div>
       <div class="kbRow kbRow1">
         <text class="kbKey" for="{{ item in rows[0] }}" @click="onKey(item)">{{ item }}</text>
       </div>
@@ -48,8 +80,21 @@
       </div>
       <div class="kbRow kbRow3">
         <text class="kbKey" for="{{ item in rows[2] }}" @click="onKey(item)">{{ item }}</text>
+        <text if="{{ !circle }}" class="kbSpace" @click="onSpace">空格</text>
+        <text if="{{ !circle }}" class="kbDone" @click="onDone">完成</text>
+      </div>
+      <div if="{{ circle }}" class="kbRow kbRow4">
         <text class="kbSpace" @click="onSpace">空格</text>
         <text class="kbDone" @click="onDone">完成</text>
+      </div>
+      <!-- 候选向下展开：覆盖在按键上方，6 个一行，候选多时可上下滑动 -->
+      <div class="kbCandPanel" if="{{ candOpen }}">
+        <scroll class="kbCandPScroll" scroll-y="{{ true }}">
+          <div class="kbCandPGrid">
+            <text class="kbCandP" for="{{ item in candAll }}" @click="onPick(item)">{{ item }}</text>
+          </div>
+        </scroll>
+      </div>
       </div>
     </div>
   </div>
@@ -62,13 +107,22 @@ import { createDictionaryLoader } from './assets/dictionaryLoader.js'
 const ROW0 = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P']
 const ROW1 = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L']
 const ROW2 = ['Z', 'X', 'C', 'V', 'B', 'N', 'M']
-/** 最多给多少个候选：第一行 6 个横滑，展开后 4 行 × 6 个 */
-const CAND_MAX = 24
+/** 手环 10/11 四列两页键盘：不横滑，点「下页/上页」切换（系统手势不可屏蔽，横向滑动会触发返回） */
+const ARC_P0 = [['Q', 'W', 'E', 'R'], ['T', 'Y', 'U', 'I'], ['O', 'P', 'A', 'S'], ['D', 'F', 'G', 'H']]
+const ARC_P1 = [['J', 'K', 'L', 'Z'], ['X', 'C', 'V', 'B'], ['N', 'M'], []]
+/** 最多给多少个候选：第一行 6 个横滑，展开后 6 个一行铺满、上下滑动查看更多 */
+const CAND_MAX = 60
 const CAND_ROW = 6
 
 export default {
   props: {
     hide: { default: true },
+    /** true = 手环 10/11 弧形圆键键盘（MiBandBox 风格）；其余机型走原网格键盘 */
+    arc: { default: false },
+    /** true = 圆屏手表键盘（MiBandBox 圆屏布局）：控制栏内收、空格/完成独立成行 */
+    circle: { default: false },
+    /** 键盘容器高度（设计 px；由 layout.js 的 UI.kbH 按 profile 传入） */
+    kbh: { default: 204 },
     dictionarypath: { default: '/components/InputMethod/assets/dictionary/' },
     vibratemode: { default: 'short' }
   },
@@ -77,10 +131,10 @@ export default {
     cval: '',
     composeShow: '',
     row: [],
-    candR1: [],
-    candR2: [],
-    candR3: [],
-    candR4: [],
+    candAll: [],
+    arcCand: [],
+    arcPage: 0,
+    arcRows: ARC_P0,
     hasMore: false,
     candOpen: false,
     rows: [ROW0, ROW1, ROW2]
@@ -100,10 +154,9 @@ export default {
     this.cval = ''
     this.composeShow = ''
     if (this.row.length) this.row = []
-    if (this.candR1.length) this.candR1 = []
-    if (this.candR2.length) this.candR2 = []
-    if (this.candR3.length) this.candR3 = []
-    if (this.candR4.length) this.candR4 = []
+    if (this.candAll.length) this.candAll = []
+    if (this.arcCand.length) this.arcCand = []
+    if (this.arcPage !== 0) { this.arcPage = 0; this.arcRows = ARC_P0 }
     if (this.hasMore) this.hasMore = false
     if (this.candOpen) this.candOpen = false
     try { this._dict.release() } catch (e) {}
@@ -126,16 +179,14 @@ export default {
       this.emitText(c)
     }
   },
-  /** 拼音组合变了：向词库要候选（整词在前、单字随后，最多 24 个；前 6 个横滑，其余向下展开） */
+  /** 拼音组合变了：向词库要候选（整词在前、单字随后，最多 60 个；前 6 个横滑，其余向下展开、可上下滑动） */
   refreshCand() {
     const word = this.cval
     if (!word) {
       this.composeShow = ''
       if (this.row.length) this.row = []
-      if (this.candR1.length) this.candR1 = []
-      if (this.candR2.length) this.candR2 = []
-      if (this.candR3.length) this.candR3 = []
-      if (this.candR4.length) this.candR4 = []
+      if (this.candAll.length) this.candAll = []
+      if (this.arcCand.length) this.arcCand = []
       if (this.hasMore) this.hasMore = false
       if (this.candOpen) this.candOpen = false
       this._dict.release()
@@ -152,16 +203,18 @@ export default {
       const out = []
       const seen = {}
       const all = words.concat(chars)
-      for (let i = 0; i < all.length && out.length < CAND_MAX; i++) {
+      let total = 0
+      for (let i = 0; i < all.length; i++) {
         const w = all[i]
-        if (w && !seen[w]) { seen[w] = 1; out.push(w) }
+        if (!w || seen[w]) continue
+        seen[w] = 1
+        total++
+        if (out.length < CAND_MAX) out.push(w)
       }
       that.row = out.slice(0, CAND_ROW)
-      that.candR1 = out.slice(0, CAND_ROW)
-      that.candR2 = out.slice(CAND_ROW, CAND_ROW * 2)
-      that.candR3 = out.slice(CAND_ROW * 2, CAND_ROW * 3)
-      that.candR4 = out.slice(CAND_ROW * 3, CAND_ROW * 4)
-      that.hasMore = out.length > CAND_ROW
+      that.candAll = out
+      that.arcCand = out.slice(0, 3)
+      that.hasMore = total > CAND_ROW
       that.candOpen = false
       that.composeShow = String(display || ((data && data.matched) || word)) + '_'
     })
@@ -170,6 +223,11 @@ export default {
     this.vibrate()
     if (!this.hasMore) return
     this.candOpen = !this.candOpen
+  },
+  toggleArcPage() {
+    this.vibrate()
+    if (this.arcPage === 0) { this.arcPage = 1; this.arcRows = ARC_P1 }
+    else { this.arcPage = 0; this.arcRows = ARC_P0 }
   },
   onPick(t) {
     if (!t) return
@@ -326,11 +384,21 @@ export default {
   border-radius: 12px;
   background-color: #1B1E27;
   border: 2px solid #333A4B;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 4px;
-  padding-bottom: 4px;
+}
+/* 展开候选：外层是定高 scroll，内层 6 个一行自动换行，超出高度可上下滑动 */
+.kbCandPScroll {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 412px;
+  height: 124px;
+}
+.kbCandPGrid {
+  width: 408px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-content: flex-start;
 }
 .kbCandPLine {
   width: 416px;
@@ -400,5 +468,286 @@ export default {
   color: #0E1016;
   border-radius: 9px;
   background-color: #4DAF7C;
+}
+
+/* ===== 手环 10/11：MiBandBox 风格弧形圆键键盘（192 宽，键盘面板 192×304） ===== */
+.kbInArc { height: 304px; }
+.kbGrid {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 432px;
+  height: 204px;
+}
+.kbArc {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 192px;
+  height: 304px;
+}
+.kbATop {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 192px;
+  height: 30px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+}
+.kbATopT {
+  width: 180px;
+  height: 30px;
+  line-height: 30px;
+  text-align: right;
+  padding-right: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #4DAF7C;
+}
+.kbACompose {
+  position: absolute;
+  left: 10px;
+  top: 30px;
+  width: 172px;
+  height: 22px;
+  line-height: 22px;
+  font-size: 14px;
+  color: #8ED6B2;
+  text-align: left;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.kbABody {
+  position: absolute;
+  left: 0px;
+  top: 52px;
+  width: 192px;
+  height: 252px;
+}
+.kbACtl {
+  position: absolute;
+  left: 6px;
+  top: 0px;
+  width: 180px;
+  height: 32px;
+}
+.kbALang {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 36px;
+  height: 32px;
+  border-radius: 16px;
+  background-color: #1B212C;
+  align-items: center;
+  justify-content: center;
+}
+.kbALangT {
+  height: 32px;
+  line-height: 32px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #FFFFFF;
+  text-align: center;
+}
+.kbASpace {
+  position: absolute;
+  left: 40px;
+  top: 0px;
+  width: 54px;
+  height: 32px;
+  border-radius: 16px;
+  background-color: #1B212C;
+  align-items: center;
+  justify-content: center;
+}
+.kbASpaceT {
+  height: 32px;
+  line-height: 32px;
+  font-size: 13px;
+  color: #D5DCE8;
+  text-align: center;
+}
+.kbAPage {
+  position: absolute;
+  left: 98px;
+  top: 0px;
+  width: 44px;
+  height: 32px;
+  border-radius: 16px;
+  background-color: #123326;
+  border: 1px solid #2D6B4F;
+  align-items: center;
+  justify-content: center;
+}
+.kbAPageT {
+  height: 32px;
+  line-height: 32px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8ED6B2;
+  text-align: center;
+}
+.kbADel {
+  position: absolute;
+  left: 146px;
+  top: 0px;
+  width: 34px;
+  height: 32px;
+  border-radius: 16px;
+  background-color: #1B212C;
+  align-items: center;
+  justify-content: center;
+}
+.kbADelIc {
+  width: 24px;
+  height: 24px;
+}
+.kbACandBox {
+  position: absolute;
+  left: 4px;
+  top: 36px;
+  width: 184px;
+  height: 38px;
+  border-radius: 19px;
+  background-color: #1A202B;
+  flex-direction: row;
+  align-items: center;
+}
+.kbACandRow {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 142px;
+  height: 38px;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 12px;
+  padding-right: 4px;
+  overflow: hidden;
+}
+.kbACand {
+  height: 38px;
+  line-height: 38px;
+  font-size: 21px;
+  font-weight: 700;
+  color: #FFFFFF;
+  margin-right: 11px;
+}
+.kbACandHint {
+  height: 38px;
+  line-height: 38px;
+  font-size: 12px;
+  color: #6F7A8E;
+}
+.kbACandMore {
+  position: absolute;
+  left: 148px;
+  top: 4px;
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  background-color: #252C3A;
+  align-items: center;
+  justify-content: center;
+}
+.kbACandMoreT {
+  width: 30px;
+  height: 30px;
+  line-height: 30px;
+  font-size: 15px;
+  color: #8ED6B2;
+  text-align: center;
+}
+.kbAKeys {
+  position: absolute;
+  left: 0px;
+  top: 82px;
+  width: 192px;
+  height: 166px;
+  flex-direction: column;
+}
+.kbARow {
+  width: 180px;
+  height: 40px;
+  flex-direction: row;
+  align-items: center;
+}
+.kbARow1 { margin-left: 14px; margin-top: 0px; }
+.kbARow2 { margin-left: 10px; margin-top: 2px; }
+.kbARow3 { margin-left: 14px; margin-top: 2px; }
+.kbARow4 { margin-left: 10px; margin-top: 2px; }
+.kbAKey {
+  width: 40px;
+  height: 40px;
+  margin-right: 2px;
+  border-radius: 20px;
+  background-color: #242934;
+  border: 2px solid #343B4A;
+  color: #FFFFFF;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 36px;
+}
+.kbADown {
+  position: absolute;
+  left: 0px;
+  top: 86px;
+  width: 192px;
+  height: 166px;
+  border-radius: 16px;
+  background-color: #0B0E14;
+}
+.kbADownScroll {
+  position: absolute;
+  left: 2px;
+  top: 4px;
+  width: 188px;
+  height: 124px;
+}
+.kbADownGrid {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 184px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-content: flex-start;
+}
+.kbADownT {
+  width: 56px;
+  height: 34px;
+  line-height: 34px;
+  margin: 2px;
+  border-radius: 17px;
+  background-color: #232934;
+  color: #FFFFFF;
+  font-size: 20px;
+  text-align: center;
+  text-overflow: ellipsis;
+  lines: 1;
+}
+.kbADownBar {
+  position: absolute;
+  left: 4px;
+  top: 132px;
+  width: 184px;
+  height: 30px;
+  border-radius: 15px;
+  background-color: #1B212C;
+  align-items: center;
+  justify-content: center;
+}
+.kbADownBarT {
+  width: 184px;
+  height: 30px;
+  line-height: 30px;
+  font-size: 13px;
+  color: #8ED6B2;
+  text-align: center;
 }
 </style>

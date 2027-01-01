@@ -4,11 +4,10 @@
  *
  * 页面层级（仿网易云手表端）：
  *   player（首页播放）→ menu（全部歌单）→ list（本地歌曲）/ fav（我喜欢）/ search（搜索音乐）
- * 叠在页面上的临时层：删除确认 / 诊断浮层 / 音量页 / 播放页里的歌词本 / 传输中的同步页 / 直连下载全屏进度页 / 搜索页弹出输入法键盘。
+ * 叠在页面上的临时层：删除确认 / 音量页 / 播放页里的歌词本 / 传输中的同步页 / 直连下载全屏进度页 / 搜索页弹出输入法键盘。
  *
  * 返回值的 act：
  *   'del'   关掉删除确认
- *   'diag'  关掉诊断浮层
  *   'lyric' 歌词本回封面
  *   'kb'    收起搜索页的输入法键盘（还在搜索页）
  *   'view'  切到 view 指定的页面（dismissSync / dismissDl=true 表示这一轮传输 / 直连下载别再自动跳回对应页面）
@@ -16,8 +15,10 @@
  */
 export function resolveBack(st) {
   if (!st) return { act: 'exit' }
+  if (st.plDelConfirm) return { act: 'pl_del' }
+  if (st.plActionOn) return { act: 'pl_action' }
+  if (st.plPickOn) return { act: 'pl_pick' }
   if (st.delConfirm) return { act: 'del' }
-  if (st.diagShow) return { act: 'diag' }
   if (st.view === 'sync') {
     const back = (st.viewBeforeSync && st.viewBeforeSync !== 'sync') ? st.viewBeforeSync : ''
     return {
@@ -41,7 +42,13 @@ export function resolveBack(st) {
     if (st.kbOn) return { act: 'kb' }
     return { act: 'view', view: 'menu' }
   }
-  if (st.view === 'list' || st.view === 'fav') return { act: 'view', view: 'menu' }
+  if (st.view === 'pledit') {
+    // 歌单名称编辑页：键盘开着先收键盘，再返回才回「我的歌单」
+    if (st.plKbOn) return { act: 'kb' }
+    return { act: 'view', view: 'playlists' }
+  }
+  if (st.view === 'pldetail') return { act: 'view', view: 'playlists' }
+  if (st.view === 'playlists' || st.view === 'list' || st.view === 'fav' || st.view === 'queue' || st.view === 'settings') return { act: 'view', view: 'menu' }
   if (st.view === 'menu') return { act: 'view', view: 'player' }
   if (st.view === 'player' && st.lyricOn) return { act: 'lyric' }
   return { act: 'exit' }

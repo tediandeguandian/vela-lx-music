@@ -117,6 +117,18 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "lx-watch-bridge").apply { isDaemon = true }
     }
+    /**
+     * 旁路小消息专用线程：搜索/取直链/探活回包（online_*，≤12KB）都走这里。
+     * 本地音乐分块传歌（sendSong）会长时间占着 worker，旁路回包要是排在它后面，
+     * 手表表现就是「明明连着、传歌时搜歌没反应」，所以旁路不与传歌共用同一个等待队列。
+     */
+    private val controlWorker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "lx-watch-control").apply { isDaemon = true }
+    }
+    /** 封面模糊图（要下载+压缩，可能慢几秒）独立线程：既不挡旁路消息，也不排在传歌后面 */
+    private val assetWorker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "lx-watch-asset").apply { isDaemon = true }
+    }
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile private var nodeId: String? = null
@@ -550,6 +562,26 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    private fun runControl(p: Promise, block: () -> Any?) {
+        controlWorker.execute {
+            try {
+                p.resolve(block())
+            } catch (e: Throwable) {
+                reject(p, e)
+            }
+        }
+    }
+
+    private fun runAsset(p: Promise, block: () -> Any?) {
+        assetWorker.execute {
+            try {
+                p.resolve(block())
+            } catch (e: Throwable) {
+                reject(p, e)
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // 对外 API
     // ------------------------------------------------------------------
@@ -881,7 +913,8 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun ping(promise: Promise) {
-        run(promise) {
+        // 旁路消息：走独立线程，不被本地传歌（sendSong 长期占 worker）堵住
+        runControl(promise) {
             requireConnected()
             val start = System.currentTimeMillis()
             val w = addWaiter { it.optString("type") == "pong" }
@@ -914,10 +947,33 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
     /** 主动拉起手表端 LX音乐 快应用（冷启动时先唤醒；不等待页面就绪，调用方自行重发消息） */
     @ReactMethod
     fun wakeWatch(promise: Promise) {
-        run(promise) {
+        runControl(promise) {
             val watchId = requireConnected()
             wakeWatchApp(watchId)
             true
+        }
+    }
+
+    /**
+     * 只生成手表用的模糊背景（108×128 模糊 + 压暗的 JPEG，约 2–4KB），回 base64。
+     * 给直连下载 / 手机推送直链的歌补 <id>-bg.jpg：这两条路只带封面地址和歌词，原本没有模糊背景。
+     */
+    @ReactMethod
+    fun makeWatchBg(picUrl: String?, promise: Promise) {
+        runAsset(promise) {
+            val url = picUrl?.trim().orEmpty()
+            var out = ""
+            if (url.isNotEmpty()) {
+                try {
+                    val cover = buildCover(url, null)
+                    if (cover != null && cover.second.isNotEmpty()) {
+                        out = Base64.encodeToString(cover.second, Base64.NO_WRAP)
+                    }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "makeWatchBg failed: ${e.message}")
+                }
+            }
+            out
         }
     }
 
@@ -927,7 +983,8 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
      */
     @ReactMethod
     fun sendRawJson(text: String, promise: Promise) {
-        run(promise) {
+        // 旁路小消息（搜索/直链/收藏/探活回包）：独立线程，不排在本地分块传歌后面
+        runControl(promise) {
             requireConnected()
             val obj = try {
                 JSONObject(text)
@@ -1164,6 +1221,32 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
         }, "lx-watch-watchdog")
         t.isDaemon = true
         t.start()
+    }
+
+    /** 只补传封面 / 模糊背景 / 歌词，不下载也不发送音频（用于给手表已有歌曲补全附属文件） */
+    @ReactMethod
+    fun sendAssetsOnly(opts: ReadableMap, promise: Promise) {
+        run(promise) {
+            val watchId = requireConnected()
+            wakeWatchApp(watchId)
+            val rawId = if (opts.hasKey("id")) opts.getString("id") else null
+            val id = sanitizeId(rawId)
+            val name = cleanText(opts.getString("name"), 40).ifEmpty { "未知歌曲" }
+            val singer = cleanText(opts.getString("singer"), 40).ifEmpty { "未知歌手" }
+            val picUrl = if (opts.hasKey("picUrl")) opts.getString("picUrl") else null
+            val lyricText = if (opts.hasKey("lyric")) opts.getString("lyric") else null
+            val artFromPath = if (opts.hasKey("artFromPath")) opts.getString("artFromPath") else null
+            val note = try {
+                sendAssets(watchId, id, name, singer, picUrl, lyricText, artFromPath) { }
+            } catch (e: Throwable) {
+                Log.w(TAG, "asset-only failed: ${e.message}")
+                null
+            }
+            JSONObject().apply {
+                put("ok", note != null)
+                put("detail", note ?: "没有可补传的封面或歌词")
+            }.toString()
+        }
     }
 
     @ReactMethod
@@ -1725,18 +1808,46 @@ class WatchBridgeModule(private val reactContext: ReactApplicationContext) :
         return cover to bg
     }
 
+    /** 拉封面图：带浏览器 UA 与站内 Referer，避免图床因缺头 403 导致模糊背景生成失败 */
+    private fun fetchPicHttp(url: String): ByteArray? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 15000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+            conn.setRequestProperty("Accept", "image/avif,image/webp,image/*,*/*;q=0.8")
+            try {
+                val u = URL(url)
+                conn.setRequestProperty("Referer", u.protocol + "://" + u.host + "/")
+                if (u.host.contains("126.net") || u.host.contains("163.com")) {
+                    conn.setRequestProperty("Referer", "https://music.163.com/")
+                } else if (u.host.contains("kuwo.cn")) {
+                    conn.setRequestProperty("Referer", "https://www.kuwo.cn/")
+                }
+            } catch (_: Throwable) {}
+            conn.inputStream.use { it.readBytes() }
+        } catch (e: Throwable) {
+            Log.w(TAG, "pic fetch failed: ${e.message}")
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
     /** 封面字节：先按 URL 拿，再退回音频文件的内嵌封面 */
     private fun readPicBytes(picUrl: String?, artPath: String?): ByteArray? {
         if (!picUrl.isNullOrEmpty()) {
             try {
                 if (picUrl.startsWith("http", true)) {
-                    val conn = URL(picUrl).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 8000
-                    conn.readTimeout = 15000
-                    conn.instanceFollowRedirects = true
-                    val bytes = conn.inputStream.use { it.readBytes() }
-                    try { conn.disconnect() } catch (_: Throwable) {}
-                    if (bytes.isNotEmpty()) return bytes
+                    val bytes = fetchPicHttp(picUrl)
+                    if (bytes != null && bytes.isNotEmpty()) return bytes
+                    // 部分图床 http 直连会被拒：再试一次 https
+                    if (picUrl.startsWith("http://", true)) {
+                        val alt = fetchPicHttp("https://" + picUrl.substring(7))
+                        if (alt != null && alt.isNotEmpty()) return alt
+                    }
                 } else {
                     val uri = Uri.parse(picUrl)
                     if (uri.scheme == "file") {

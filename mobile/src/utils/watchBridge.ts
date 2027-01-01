@@ -12,13 +12,15 @@ export interface WatchSong {
   id: string
   name?: string
   singer?: string
+  source?: string
   ext?: string
   size?: number
   uri?: string
   addedAt?: number
-  /** 手表上是否已有封面 / 歌词（老歌可能是 false） */
+  /** 手表上是否已有封面 / 歌词 / 模糊背景（老歌可能是 false） */
   hasCover?: boolean
   hasLyric?: boolean
+  hasBg?: boolean
 }
 
 export interface WatchSendProgress {
@@ -63,6 +65,7 @@ interface WatchBridgeNative {
     /** 本地音频 uri：封面从内嵌标签取、歌词找同名 .lrc */
     artFromPath?: string
   }) => Promise<string>
+  sendAssetsOnly: (opts: { id: string, name: string, singer: string, picUrl?: string, lyric?: string, artFromPath?: string }) => Promise<string>
   pickLocalAudio: () => Promise<string>
   getKeepAliveInfo: () => Promise<{ service: boolean, ignoringBattery: boolean, enabled: boolean }>
   setKeepAlive: (enabled: boolean) => Promise<boolean>
@@ -72,6 +75,8 @@ interface WatchBridgeNative {
   wakeWatch: () => Promise<boolean>
   /** 手表端收藏/在线播放等旁路消息：JS 组 JSON 直接发给手表 */
   sendRawJson: (text: string) => Promise<boolean>
+  /** 生成手表用模糊背景（108×128 模糊 + 压暗 JPEG），返回 base64；失败回空串 */
+  makeWatchBg: (picUrl: string) => Promise<string>
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -157,6 +162,19 @@ export const sendSongToWatch = async(opts: {
   return parseJson(await native.sendSong(opts), { ok: false })
 }
 
+/** 只给手表已有歌曲补传封面/模糊背景/歌词（不重发音频） */
+export const sendAssetsToWatch = async(opts: {
+  id: string
+  name: string
+  singer: string
+  picUrl?: string
+  lyric?: string
+  artFromPath?: string
+}): Promise<{ ok: boolean, detail?: string }> => {
+  if (!native || typeof native.sendAssetsOnly !== 'function') return { ok: false, detail: '当前安装包未内置补传能力' }
+  return parseJson(await native.sendAssetsOnly(opts), { ok: false })
+}
+
 /** 打开系统文件选择器挑本地音频；用户取消返回空数组 */
 export const pickLocalAudioFiles = async(): Promise<LocalAudioFile[]> => {
   if (!native) throw new Error('当前安装包未内置手表桥接模块')
@@ -235,6 +253,16 @@ export const addWatchIncomingListener = (cb: (evt: { raw?: string, json?: string
 export const wakeWatch = async(): Promise<boolean> => {
   if (!native) throw new Error('当前安装包未内置手表桥接模块')
   return native.wakeWatch()
+}
+
+/** 生成手表用的模糊背景（base64 JPEG）；没有桥接模块 / 取图失败都回空串 */
+export const makeWatchBg = async(picUrl: string): Promise<string> => {
+  if (!native || typeof native.makeWatchBg !== 'function' || !picUrl) return ''
+  try {
+    return String(await native.makeWatchBg(picUrl) || '')
+  } catch {
+    return ''
+  }
 }
 
 /** 旁路消息（手机 → 手表的原始 JSON）：手表端收藏列表、取直链、请求下载等 */

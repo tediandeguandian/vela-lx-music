@@ -368,29 +368,33 @@ function removeFromLibrary(id) {
  */
 function markAsset(songId, ext) {
   const S = getStore()
-  const it = S.library.find((x) => x.id === songId)
+  const isBg = ext === 'jpg' && songId.slice(-3) === '-bg'
+  const baseId = isBg ? songId.slice(0, -3) : songId
+  const key = ext === 'jpg' ? (isBg ? 'bg' : 'cover') : (ext === 'lrc' ? 'lyric' : '')
+  if (!key || !baseId) return false
+  const it = S.library.find((x) => x.id === baseId)
   if (!it) {
-    // 手机端是「先传封面歌词、再传音频」，附属文件会比歌单条目先到。
-    // 这时先把标记挂起，等歌收完建条目时再补上，否则条目会一直显示没有封面/歌词。
-    const key = ext === 'jpg' ? (songId.slice(-3) === '-bg' ? 'bg' : 'cover') : (ext === 'lrc' ? 'lyric' : '')
-    if (key) {
-      const pend = S.pendingAssets || (S.pendingAssets = {})
-      const one = pend[songId] || (pend[songId] = {})
-      one[key] = true
-    }
+    // 手机端是「先传封面背景歌词、再传音频」，附属文件会比歌单条目先到。
+    // 这时先把标记挂起（按父歌曲 id），等歌收完建条目时再补上。
+    const pend = S.pendingAssets || (S.pendingAssets = {})
+    const one = pend[baseId] || (pend[baseId] = {})
+    one[key] = true
     return false
   }
-  if (ext === 'jpg') {
-    // <id>.jpg 是封面；<id>-bg.jpg 的 id 是 "<id>-bg"，单独处理
-    if (songId.slice(-3) === '-bg') return false
-    it.hasCover = true
-  } else if (ext === 'lrc') {
-    it.hasLyric = true
-  } else {
-    return false
-  }
+  if (key === 'bg') it.hasBg = true
+  else if (key === 'cover') it.hasCover = true
+  else it.hasLyric = true
   persistLibrary()
   return true
+}
+
+/** 手机 online_bg 补帧落盘后同步歌库标记，避免「缺背景」补全反复命中同一首 */
+export function markBgReady(id) {
+  const S = getStore()
+  const it = S.library.find((x) => x.id === id)
+  if (!it || it.hasBg) return
+  it.hasBg = true
+  persistLibrary(() => notify({ type: 'library' }, true))
 }
 
 /**
@@ -416,7 +420,8 @@ function publicEntry(it) {
     uri: it.uri,
     addedAt: it.addedAt || 0,
     hasCover: !!it.hasCover,
-    hasLyric: !!it.hasLyric
+    hasLyric: !!it.hasLyric,
+    hasBg: !!it.hasBg
   }
 }
 
@@ -566,8 +571,10 @@ function syncLibraryWithDisk() {
       const it = S.library[i]
       const cov = !!assets.cover[it.id]
       const lyr = !!assets.lyric[it.id]
+      const bg = !!assets.bg[it.id]
       if (!!it.hasCover !== cov) { it.hasCover = cov; changed = true }
       if (!!it.hasLyric !== lyr) { it.hasLyric = lyr; changed = true }
+      if (!!it.hasBg !== bg) { it.hasBg = bg; changed = true }
     }
     if (changed) {
       persistLibrary(() => notify({ type: 'library' }, true))
@@ -654,8 +661,9 @@ function handleSong(msg, done) {
         size,
         uri,
         addedAt: Date.now(),
-        hasCover: !!(pending && (pending.cover || pending.bg)),
-        hasLyric: !!(pending && pending.lyric)
+        hasCover: !!(pending && pending.cover),
+        hasLyric: !!(pending && pending.lyric),
+        hasBg: !!(pending && pending.bg)
       }
       if (pending && S.pendingAssets) delete S.pendingAssets[id]
       addToLibrary(entry)
@@ -969,8 +977,9 @@ function handleEnd(msg, done) {
       size: cur.size,
       uri: cur.uri,
       addedAt: Date.now(),
-      hasCover: !!(pending && (pending.cover || pending.bg)),
-      hasLyric: !!(pending && pending.lyric)
+      hasCover: !!(pending && pending.cover),
+      hasLyric: !!(pending && pending.lyric),
+      hasBg: !!(pending && pending.bg)
     }
     if (pending && S.pendingAssets) delete S.pendingAssets[cur.id]
     S.current = null
@@ -1283,6 +1292,7 @@ export function getState() {
   }
   return {
     link: S.link,
+    libraryLoaded: !!S.libraryLoaded,
     library: S.library.map(publicEntry),
     transfer,
     lastError: S.lastError
@@ -1353,13 +1363,15 @@ export function registerDownloaded(entry, cb) {
       uri: P.musicUri(entry.id, ext),
       addedAt: Number(entry.addedAt) || Date.now(),
       hasCover: !!entry.hasCover,
-      hasLyric: !!entry.hasLyric
+      hasLyric: !!entry.hasLyric,
+      hasBg: !!entry.hasBg
     }
     if (old && old.uri && old.uri !== item.uri) {
       fs.deleteFile(old.uri, () => {})
     }
     if (old && old.hasCover && !item.hasCover) fs.deleteFile(P.coverUri(entry.id), () => {})
     if (old && old.hasLyric && !item.hasLyric) fs.deleteFile(P.lyricUri(entry.id), () => {})
+    if (old && old.hasBg && !item.hasBg) fs.deleteFile(P.bgUri(entry.id), () => {})
     addToLibrary(item)
     notify({ type: 'library' }, true)
     if (cb) cb(true)

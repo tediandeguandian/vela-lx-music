@@ -22,6 +22,7 @@ export function onRaw(cb) { listeners.push(cb); return () => { const i = listene
 export function __sent() { return sent }
 export function __dispatch(msg) { for (const cb of listeners.slice()) cb(msg) }
 export function __listenerCount() { return listeners.length }
+export function getState() { return globalThis.__lxMockReceiverState || { library: [], link: 0 } }
 `)
 fs.copyFileSync(path.join(srcDir, 'online.js'), path.join(tmp, 'online.js'))
 
@@ -227,7 +228,113 @@ R.__dispatch({ app: 'lx-watch', type: 'online_dl_push', pushId: 'p2', id: 'wy_1'
 pst = online.getState().dlPush
 assert.equal(pst.err, '没有拿到下载地址')
 assert.equal(pst.info, null)
-console.log('PASS 手机推送直链：online_dl_push → 回 ack / 写 state.dlPush / 同 pushId 去重')
+/* ---------- 3c) 插件读取手表已有歌曲 online_lib_req ---------- */
+globalThis.__lxMockReceiverState = { library: [
+  { id: 'lxabc', name: '晴天', singer: '周杰伦', source: 'wy', ext: 'mp3', size: 123 },
+  { id: 'lxdef', name: '稻香', singer: '周杰伦', source: 'kw', ext: 'mp3', size: 456 },
+], link: 1 }
+R.__dispatch({ app: 'lx-watch', type: 'online_lib_req', reqId: 7 })
+assert.equal(lastSent().type, 'online_lib_res', '收到读取歌库请求要回 online_lib_res')
+assert.equal(lastSent().reqId, 7)
+assert.equal(lastSent().total, 2)
+assert.deepEqual(lastSent().items.map((x) => x.sid), ['lxabc', 'lxdef'])
+delete globalThis.__lxMockReceiverState
+console.log('PASS 读取手表歌库：online_lib_req → online_lib_res')
+
+/* ---------- 3.9) sid 作查找键：跨音源同 id 不串歌 / 旧 waiter 被新请求替换 / 补帧 ---------- */
+{
+  // 两个音源都有 id=1 的歌（真实场景：酷我 / 网易 / 咪咕都是纯数字 id）
+  let gotA = null
+  let gotB = null
+  online.getUrl({ id: '1', source: 'wy', sid: 'sidA1' }, (url, err) => { gotA = { url, err } })
+  assert.equal(lastSent().sid, 'sidA1', 'online_url 请求要带 sid')
+  online.getUrl({ id: '1', source: 'kw', sid: 'sidB1' }, (url, err) => { gotB = { url, err } })
+  assert.equal(lastSent().sid, 'sidB1')
+  // 回包 id 都是 '1'，只有 sid 不同：只能唤起对应那首的回调
+  R.__dispatch({ app: 'lx-watch', type: 'online_url_res', id: '1', sid: 'sidB1', url: 'http://cdn.example/b.mp3' })
+  assert.ok(gotB && gotB.url === 'http://cdn.example/b.mp3', 'B 源回包应按 sid 命中 B')
+  assert.equal(gotA, null, 'A 源不能被 B 源回包串到')
+  R.__dispatch({ app: 'lx-watch', type: 'online_url_res', id: '1', sid: 'sidA1', url: 'http://cdn.example/a.mp3' })
+  assert.ok(gotA && gotA.url === 'http://cdn.example/a.mp3', 'A 源回包应按 sid 命中 A')
+  assert.equal(online.getState().playingId, '', '回包后清掉 playingId')
+
+  // 同一首重复发起：旧 waiter 明确以「被新请求替代」回调，不能一直挂着
+  let first = null
+  let second = null
+  online.getUrl({ id: '1', source: 'wy', sid: 'sidA1' }, (url, err) => { first = { url, err } })
+  online.getUrl({ id: '1', source: 'wy', sid: 'sidA1' }, (url, err) => { second = { url, err } })
+  assert.ok(first && first.url === '' && /新的播放请求/.test(first.err), '旧 waiter 要被明确替代，got=' + JSON.stringify(first))
+  R.__dispatch({ app: 'lx-watch', type: 'online_url_res', id: '1', sid: 'sidA1', url: 'http://cdn.example/a2.mp3' })
+  assert.ok(second && second.url === 'http://cdn.example/a2.mp3')
+
+  // online_dl 同样按 sid 独立等待；online_dl_meta 按 sid 存封面/歌词补帧
+  let dlA = null
+  let dlB = null
+  online.getDlInfo({ id: '1', source: 'wy', sid: 'sidA1' }, (info, err) => { dlA = { info, err } })
+  online.getDlInfo({ id: '1', source: 'kw', sid: 'sidB1' }, (info, err) => { dlB = { info, err } })
+  R.__dispatch({ app: 'lx-watch', type: 'online_dl_res', id: '1', sid: 'sidB1', url: 'http://cdn.example/b.mp3', ext: 'mp3' })
+  assert.ok(dlB && dlB.err === '' && dlB.info.url === 'http://cdn.example/b.mp3', 'B 源下载直链命中 B')
+  assert.ok(dlB.info.lyric === '' && dlB.info.picUrl === '', '直链回包不再等封面/歌词')
+  assert.equal(dlA, null, 'A 源下载等待不能被执行 B 的回包')
+  assert.equal(online.getDlAssets('sidB1'), null)
+  R.__dispatch({ app: 'lx-watch', type: 'online_dl_meta', id: '1', sid: 'sidB1', picUrl: 'http://pic.example/b.jpg', lyric: '[00:01.00]b' })
+  const da = online.getDlAssets('sidB1')
+  assert.ok(da && da.picUrl === 'http://pic.example/b.jpg' && da.lyric === '[00:01.00]b', 'online_dl_meta 要按 sid 存进 dlAssets')
+  assert.equal(online.getDlAssets('sidA1'), null, '别的 sid 不能串到')
+
+  // online_send：按 sid 记 pushingId，手机「已受理」帧清掉；final 帧只带失败原因
+  online.push({ id: '1', source: 'wy', sid: 'sidA1' })
+  assert.equal(lastSent().type, 'online_send')
+  assert.equal(lastSent().sid, 'sidA1')
+  assert.equal(online.getState().pushingId, 'sidA1', '兜底请求按 sid 记在途')
+  R.__dispatch({ app: 'lx-watch', type: 'online_send_res', id: '1', sid: 'sidA1', ok: true, accepted: true })
+  assert.equal(online.getState().pushingId, '', '手机已受理就清掉 pushingId')
+  assert.equal(online.getState().status, '')
+  R.__dispatch({ app: 'lx-watch', type: 'online_send_res', id: '1', sid: 'sidA1', ok: false, final: true, err: '没有拿到下载地址' })
+  assert.equal(online.getState().status, '没有拿到下载地址', 'final 帧的失败原因要进状态')
+}
+console.log('PASS sid 查找键：跨音源同 id 不串歌 / 旧 waiter 被新请求替换 / online_dl_meta 补帧 / online_send 两段回包')
+
+/* ---------- 3.95) 搜索回包带 reqId/page：迟到/重复回包不叠加；慢音源增量补帧去重拼接 ---------- */
+{
+  online.clearSearch()
+  online.requestSearch('七里香', 1, false)
+  const sent1 = lastSent()
+  assert.equal(sent1.type, 'online_search')
+  assert.ok(typeof sent1.reqId === 'number' && sent1.reqId > 0, '搜索请求要带单调递增 reqId')
+  assert.equal(sent1.page, 1)
+  const rid = sent1.reqId
+  // 旧 reqId 的迟到回包：丢弃，不能结束忙碌
+  R.__dispatch({ app: 'lx-watch', type: 'online_search_res', q: '七里香', page: 1, reqId: rid - 1, items: [{ id: 'x', name: '旧请求', source: 'wy', sid: 'old' }] })
+  assert.equal(online.getState().searchBusy, true, '旧 reqId 回包不能结束忙碌')
+  assert.equal(online.getState().searchItems.length, 0)
+  // 页码对不上：丢弃
+  R.__dispatch({ app: 'lx-watch', type: 'online_search_res', q: '七里香', page: 2, reqId: rid, items: [{ id: 'x', name: '错页', source: 'wy', sid: 'wrong' }] })
+  assert.equal(online.getState().searchBusy, true, '页码不对的回包不能结束忙碌')
+  // 对得上的回包：先到先出的部分结果
+  R.__dispatch({ app: 'lx-watch', type: 'online_search_res', q: '七里香', page: 1, reqId: rid, items: [
+    { id: 'a', name: '七里香', source: 'wy', sid: 'sA' },
+    { id: 'b', name: '七里香(伴奏)', source: 'kw', sid: 'sB' }
+  ], hasMore: false })
+  assert.equal(online.getState().searchBusy, false)
+  assert.equal(online.getState().searchItems.length, 2)
+  // 慢音源后到：增量补帧，按 sid 去重
+  R.__dispatch({ app: 'lx-watch', type: 'online_search_patch', q: '七里香', items: [
+    { id: 'b', name: '七里香(伴奏)', source: 'kw', sid: 'sB' },
+    { id: 'c', name: '七里香 live', source: 'tx', sid: 'sC' }
+  ] })
+  assert.equal(online.getState().searchItems.length, 3, '补帧按 sid 去重拼接')
+  assert.equal(online.getState().searchItems[2].sid, 'sC')
+  // 旧关键字的补帧：丢弃
+  R.__dispatch({ app: 'lx-watch', type: 'online_search_patch', q: '旧词', items: [{ id: 'z', name: 'z', source: 'wy', sid: 'sZ' }] })
+  assert.equal(online.getState().searchItems.length, 3, '旧关键字的补帧不能并进来')
+  // 超时补发沿用同一个 reqId
+  online.requestSearch('发如雪', 1, false)
+  const r2 = lastSent().reqId
+  assert.ok(r2 > rid, 'reqId 单调递增')
+  online.clearSearch()
+}
+console.log('PASS 搜索回包校验：reqId/page 不匹配丢弃 / 慢音源补帧去重拼接')
 
 /* ---------- 4) 陌生/无关消息不崩、不影响状态 ---------- */
 R.__dispatch(null)

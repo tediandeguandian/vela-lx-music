@@ -97,8 +97,32 @@ export function windowFor(sheet, curRow, maxRows, old) {
   return { first, end }
 }
 
+/** 当前歌词块（该句所有折行 + 翻译）的纵向范围：y0 块顶，h 块高 */
+export function blockSpan(sheet, li) {
+  const rows = sheet && sheet.rows
+  if (!rows || !sheet.starts || li < 0 || li >= sheet.starts.length) return null
+  const first = sheet.starts[li]
+  const n = sheet.counts[li] || 0
+  if (!n || first < 0 || first + n > rows.length) return null
+  const y0 = rows[first].y
+  const last = rows[first + n - 1]
+  return { y0, h: last.y + last.h - y0 }
+}
+
 /**
- * 当前行居中时的位移：所有可见行的 top = stageTop + (row.y - 当前行 y) + 这个偏移。
+ * 当前歌词块在视口里垂直居中的位移（含折行与翻译）。
+ * 块比视口还高时顶到 0，由视口裁剪，至少保证句首可见。
+ */
+export function blockOffset(sheet, li, stageHeight) {
+  const sp = blockSpan(sheet, li)
+  if (!sp) return 0
+  const h = Math.max(0, Number(stageHeight) || 0)
+  const off = Math.round((h - sp.h) / 2)
+  return off > 0 ? off : 0
+}
+
+/**
+ * 当前行居中时的位移（单行版，保留给旧调用）：所有可见行的 top = stageTop + (row.y - 当前行 y) + 这个偏移。
  */
 export function centerOffset(sheet, curRow, stageHeight) {
   const rows = sheet && sheet.rows
@@ -127,4 +151,4 @@ export function inkWidth(text, frac, fontSize) {
   return Math.round(textWidth(s.slice(0, k), fontSize))
 }
 
-export default { METRICS, buildSheet, rowOfLine, windowFor, centerOffset, inkChars, inkWidth }
+export default { METRICS, buildSheet, rowOfLine, windowFor, centerOffset, blockSpan, blockOffset, inkChars, inkWidth }

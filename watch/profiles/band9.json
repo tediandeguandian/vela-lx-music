@@ -11,10 +11,25 @@
     "ppi": 282
   },
   "stage": {
-    "scale": 0.444,
-    "x": 0,
-    "y": 131
+    "scale": 0.9533,
+    "x": -109.9,
+    "y": 0
   },
   "manifest": {},
-  "files": {}
+  "files": {},
+  "controls": {
+    "ring": 58,
+    "ringBorder": 4,
+    "play": 28,
+    "sideW": 54,
+    "sideH": 58,
+    "sideIcon": 38,
+    "sideGap": 6,
+    "bottomTop": 380,
+    "bottomH": 64,
+    "botBtnW": 58,
+    "botBtnH": 60,
+    "botIcon": 40,
+    "botGap": 4
+  }
 }

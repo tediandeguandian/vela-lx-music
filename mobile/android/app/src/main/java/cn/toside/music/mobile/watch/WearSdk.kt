@@ -119,9 +119,17 @@ object WearSdk {
      *
      * @return true 表示已交给 SDK；false 表示反射/环境问题（调用方应回退到阻塞版本）
      */
-    /** 异步发送的代理必须强引用，否则被 GC 后回调静默失效（同 messageListener 的坑）。 */
-    private val asyncRefs = java.util.Collections.synchronizedList(ArrayList<Any>(64))
+    /**
+     * 异步发送的代理必须强引用，否则被 GC 后回调静默失效（同 messageListener 的坑）。
+     * 按 Task 存一对 (onSuccess, onFailure)：回调完成时只删自己这对，不再按位置裁最老的（会误删还在途的代理）。
+     */
+    private val asyncRefs = HashMap<Any, Pair<Any, Any>>()
     private val asyncInFlight = java.util.concurrent.atomic.AtomicInteger(0)
+    /** SDK 偶发吞掉回调时的兜底超时：到点强制收尾并减计数，避免在途计数只增不减把发送窗口卡死 */
+    private val asyncTimeout = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
+        Thread(r, "wear-async-timeout").apply { isDaemon = true }
+    }
+    private const val ASYNC_TIMEOUT_MS = 30_000L
 
     /** 当前还没回调的异步 sendMessage 数量，调用方据此做背压 */
     fun pendingSends(): Int = asyncInFlight.get()
@@ -142,38 +150,53 @@ object WearSdk {
         payload: ByteArray,
         onDone: ((Boolean) -> Unit)? = null,
     ): Boolean {
+        var counted = false
+        var task: Any? = null
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        // 幂等收尾：只有真正加过计数的那次结束才减计数（成功回调、失败回调、兜底超时、异常回滚 谁先到算谁）
+        val finish: (Boolean) -> Unit = { okFlag ->
+            if (finished.compareAndSet(false, true)) {
+                val t = task
+                if (t != null) synchronized(asyncRefs) { asyncRefs.remove(t) }
+                asyncInFlight.decrementAndGet()
+                onDone?.invoke(okFlag)
+            }
+        }
         return try {
             val wearable = wearableOrThrow()
             val api = wearable.getMethod("getMessageApi", Context::class.java).invoke(null, context)
                 ?: return false
-            val task = api.javaClass.getMethod("sendMessage", String::class.java, ByteArray::class.java)
+            val t = api.javaClass.getMethod("sendMessage", String::class.java, ByteArray::class.java)
                 .invoke(api, nodeId, payload) ?: return false
+            task = t
             val onSuccessCls = Class.forName(CLS_ON_SUCCESS)
             val onFailureCls = Class.forName(CLS_ON_FAILURE)
-            asyncInFlight.incrementAndGet()
-            val finish = { okFlag: Boolean ->
-                asyncInFlight.decrementAndGet()
-                onDone?.invoke(okFlag)
-            }
             val ok = newProxy(onSuccessCls) { methodName, _ ->
                 if (methodName == "onSuccess") finish(true)
             }
             val bad = newProxy(onFailureCls) { methodName, _ ->
                 if (methodName == "onFailure") finish(false)
             }
-            asyncRefs.add(ok)
-            asyncRefs.add(bad)
-            // 代理列表只做防 GC，攒到一定量后裁掉最老的（那时 Task 早已回调完）
-            if (asyncRefs.size > 512) {
-                synchronized(asyncRefs) {
-                    while (asyncRefs.size > 128) asyncRefs.removeAt(0)
-                }
+            // 先登记代理和计数，再挂监听；挂监听中途抛异常由 catch 统一回滚
+            synchronized(asyncRefs) { asyncRefs[t] = ok to bad }
+            asyncInFlight.incrementAndGet()
+            counted = true
+            val taskCls = t.javaClass
+            taskCls.getMethod("addOnSuccessListener", onSuccessCls).invoke(t, ok)
+            taskCls.getMethod("addOnFailureListener", onFailureCls).invoke(t, bad)
+            try {
+                asyncTimeout.schedule({ finish(false) }, ASYNC_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: Throwable) {
             }
-            val taskCls = task.javaClass
-            taskCls.getMethod("addOnSuccessListener", onSuccessCls).invoke(task, ok)
-            taskCls.getMethod("addOnFailureListener", onFailureCls).invoke(task, bad)
             true
         } catch (_: Throwable) {
+            if (counted) {
+                // 注册失败必须把计数减回去：以前先加后注册，异常直接 return false 就漏掉了
+                try { finish(false) } catch (_: Throwable) {}
+            } else {
+                val t = task
+                if (t != null) synchronized(asyncRefs) { asyncRefs.remove(t) }
+            }
             false
         }
     }

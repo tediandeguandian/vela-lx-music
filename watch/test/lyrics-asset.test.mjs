@@ -85,6 +85,22 @@ const TM = await import(pathToFileURL(path.join(srcDir, 'textMetrics.js')).href)
   assert.ok(w2.first >= 0)
   const off = LY.centerOffset(sheet, 0, 132)
   assert.ok(off >= 0 && off < 132)
+
+  // 当前句折成多行 + 翻译时：整块在视口内居中，块底不越过视口底
+  const r2 = L.parseLrc('[00:01.00]上一句\n[00:03.00]I don\'t wanna take drugs in the club\n[00:03.00]我不想再在夜店里沉溺于药物\n[00:09.00]下一句')
+  const sheet2 = LY.buildSheet(r2.lines, LY.METRICS)
+  assert.equal(sheet2.counts[1] >= 2, true, '英文长句应折行')
+  const sp = LY.blockSpan(sheet2, 1)
+  assert.ok(sp && sp.h > LY.METRICS.pitch, '块高应包含折行与翻译')
+  const stageH = 100
+  const off2 = LY.blockOffset(sheet2, 1, stageH)
+  assert.ok(off2 >= 0)
+  assert.ok(off2 + sp.h <= stageH, `当前句块越出视口: off=${off2} h=${sp.h}`)
+  // 单行块：与旧 centerOffset 等价（居中）
+  const single = LY.buildSheet(L.parseLrc('[00:01.00]甲\n[00:03.00]乙\n[00:05.00]丙').lines, LY.METRICS)
+  assert.equal(LY.blockOffset(single, 1, 132), Math.round((132 - 27) / 2))
+  // 块比视口高：顶格（0）而不是负偏移把开头裁掉
+  assert.equal(LY.blockOffset(sheet2, 1, 20), 0)
 }
 
 // A7. 逐字宽度：0 进度为 0，1.0 进度约等于整行宽
@@ -96,18 +112,20 @@ const TM = await import(pathToFileURL(path.join(srcDir, 'textMetrics.js')).href)
   assert.ok(Math.abs(LY.inkWidth('第一句话', 1, 19) - full) < 2)
 }
 
-// A8. 歌词时钟补偿：提前 500ms，且不小于 0（只影响歌词，不动进度条）
+// A8. 歌词时钟补偿：向前加 500ms（提前），且不小于 0（只影响歌词，不动进度条）
 {
-  assert.equal(L.lyricClockMs(3.2, 500), 2700)
-  assert.equal(L.lyricClockMs(10, 500), 9500)
-  assert.equal(L.lyricClockMs(0.2, 500), 0)
-  assert.equal(L.lyricClockMs(-1, 500), 0)
-  assert.equal(L.lyricClockMs(NaN, 500), 0)
+  assert.equal(L.lyricClockMs(3.2, 500), 3700)
+  assert.equal(L.lyricClockMs(10, 500), 10500)
+  assert.equal(L.lyricClockMs(0.2, 500), 700)
+  assert.equal(L.lyricClockMs(-1, 500), 500)
+  assert.equal(L.lyricClockMs(NaN, 500), 500)
+  assert.equal(L.lyricClockMs(0, 0), 0)
   assert.equal(L.lyricClockMs(2, 0), 2000)
-  // 与 indexAt 配合：第 1.0s 的句子在 1.5s 上报位置时就该亮起
+  // 与 indexAt 配合：第 3.0s 的句子在 2.7s 上报位置时就该提前亮起
   const r = L.parseLrc('[00:01.00]a\n[00:03.00]b')
-  assert.equal(L.indexAt(r.lines, L.lyricClockMs(1.5, 500)), 0)
-  assert.equal(L.indexAt(r.lines, L.lyricClockMs(0.9, 500)), -1)
+  assert.equal(L.indexAt(r.lines, L.lyricClockMs(2.6, 500)), 1)
+  assert.equal(L.indexAt(r.lines, L.lyricClockMs(1.0, 500)), 0)
+  assert.equal(L.indexAt(r.lines, L.lyricClockMs(0.4, 500)), -1)
 }
 
 /* ================= B. 附属文件走同一条传输通道 ================= */
@@ -223,6 +241,7 @@ async function settle(n) {
   await sleep(80)
   assert.ok(files.has(P.bgUri('song001')), '背景图应落盘为 <id>-bg.jpg')
   assert.equal(R.getState().library.length, 1)
+  assert.equal(R.getState().library[0].hasBg, true, '模糊背景标记应挂到父歌曲上')
 }
 
 // B5. 删歌连带删附属文件

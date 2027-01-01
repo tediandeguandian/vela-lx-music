@@ -148,13 +148,14 @@ export function lineProgress(lines, idx, ms, durMs) {
 
 /**
  * 歌词时钟补偿：设备上报的播放位置（整秒跳变 + 250ms 轮询 + 音频管道延迟）
- * 比实际听到的声音约晚 leadMs，歌词、逐字高亮要提前同样时间，才不会慢半拍。
+ * 比实际听到的声音约晚 leadMs，所以歌词时间轴要往前加 leadMs（提前），
+ * 这样同一时刻会亮起更靠后的那一句，才不会慢半拍。
  * 返回给 indexAt / lineProgress 用的毫秒时间轴（不小于 0）。
  */
 export function lyricClockMs(curSec, leadMs) {
   const s = Number(curSec)
   const lead = Number(leadMs)
-  const ms = (isFinite(s) && s > 0 ? s : 0) * 1000 - (isFinite(lead) && lead > 0 ? lead : 0)
+  const ms = (isFinite(s) && s > 0 ? s : 0) * 1000 + (isFinite(lead) && lead > 0 ? lead : 0)
   return ms > 0 ? ms : 0
 }
 

@@ -1,8 +1,8 @@
 {
   "package": "com.tddgd.velalxmusic",
   "name": "LX音乐",
-  "versionName": "0.0.5",
-  "versionCode": 100,
+  "versionName": "0.0.6",
+  "versionCode": 108,
   "minPlatformVersion": 1100,
   "icon": "/common/icon.png",
   "deviceTypeList": [

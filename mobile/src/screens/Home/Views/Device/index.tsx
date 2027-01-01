@@ -28,6 +28,7 @@ import {
 } from '@/utils/watchBridge'
 import { matchWatchArt, DEFAULT_WATCH_ART } from './watchArt'
 import { autoConnectWatch, resumeWatchAutoConnect, suppressWatchAutoConnect } from '@/core/watchAutoConnect'
+import { repairWatchAssets } from '@/core/watchOnline'
 import {
   addInterruptedSendListener,
   dismissInterruptedSend,
@@ -99,6 +100,9 @@ export default () => {
   const [keepAlive, setKeepAlive] = useState<WatchKeepAliveInfo>(() => cache.keepAlive)
   const [keepAliveBusy, setKeepAliveBusy] = useState(false)
   const [localBusy, setLocalBusy] = useState(false)
+  const [filter, setFilter] = useState<'all' | 'cover' | 'lyric'>('all')
+  const [singerIdx, setSingerIdx] = useState(-1)
+  const [repairBusy, setRepairBusy] = useState(false)
   const [storage, setStorage] = useState<WatchStorage | null>(() => cache.storage)
   const connectedRef = useRef(cache.status.connected)
   const songsBusyRef = useRef(false)
@@ -363,6 +367,42 @@ export default () => {
   const totalBytes = storage?.total ?? 0
   const storagePct = totalBytes > 0 ? Math.max(2, Math.min(100, Math.round((usedBytes / totalBytes) * 100))) : 0
 
+  const singers = Array.from(new Set(songs.map(s => s.singer ?? '未知歌手')))
+  const activeSinger = singerIdx >= 0 && singerIdx < singers.length ? singers[singerIdx] : ''
+  const shownSongs = songs.filter(item => {
+    if (activeSinger && (item.singer ?? '未知歌手') !== activeSinger) return false
+    if (filter === 'cover') return !item.hasCover
+    if (filter === 'lyric') return !item.hasLyric
+    return true
+  })
+  const missingCount = songs.filter(item => !item.hasCover || !item.hasLyric || !item.hasBg).length
+
+  const handleRepairAssets = useCallback(async() => {
+    if (repairBusy) return
+    if (!status.connected) {
+      toast('请先连接手表')
+      return
+    }
+    if (!missingCount) {
+      toast('手表歌曲的封面、歌词和背景都齐了')
+      return
+    }
+    setRepairBusy(true)
+    try {
+      const r = await repairWatchAssets(songs)
+      const parts: string[] = []
+      if (r.okCount) parts.push(`已补全 ${r.okCount} 首`)
+      if (r.miss) parts.push(`${r.miss} 首无在线缓存`)
+      if (r.fail) parts.push(`${r.fail} 首未取到资源`)
+      toast(parts.length ? parts.join('，') : '没有需要补传的歌曲')
+      if (r.okCount) await loadSongs()
+    } catch (e: unknown) {
+      toast(errMsg(e, '补全封面背景歌词失败'))
+    } finally {
+      setRepairBusy(false)
+    }
+  }, [repairBusy, status.connected, missingCount, songs, loadSongs])
+
   return (
     <ScrollView
       style={{ ...styles.container, backgroundColor: theme['c-content-background'] }}
@@ -587,6 +627,39 @@ export default () => {
         </TouchableOpacity>
       </View>
 
+      {status.connected && songs.length > 0
+        ? <View style={styles.filterBar}>
+            {([['all', `全部 ${songs.length}`], ['cover', `缺封面 ${songs.filter(x => !x.hasCover).length}`], ['lyric', `缺歌词 ${songs.filter(x => !x.hasLyric).length}`]] as const).map(([key, label]) => (
+              <TouchableOpacity
+                key={key}
+                style={{ ...styles.filterChip, backgroundColor: filter === key ? theme['c-primary'] : theme['c-primary-background'] }}
+                onPress={() => { setFilter(key) }}
+              >
+                <Text size={12} color={filter === key ? '#ffffff' : theme['c-font']}>{label}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              style={{ ...styles.filterChip, backgroundColor: activeSinger ? theme['c-primary'] : theme['c-primary-background'] }}
+              onPress={() => {
+                setSingerIdx(prev => {
+                  const next = prev + 1
+                  return next >= singers.length ? -1 : next
+                })
+              }}
+            >
+              <Text size={12} color={activeSinger ? '#ffffff' : theme['c-font']} numberOfLines={1}>
+                歌手：{activeSinger || '全部'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{ ...styles.filterChip, backgroundColor: theme['c-primary'] }}
+              disabled={repairBusy || !status.connected || !missingCount}
+              onPress={() => { void handleRepairAssets() }}
+            >
+              <Text size={12} color="#ffffff">{repairBusy ? '补全中…' : `批量补全封面/背景/歌词（${missingCount}）`}</Text>
+            </TouchableOpacity>
+          </View>
+        : null}
       {!status.connected
         ? <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
             <Text style={styles.empty} size={13} color={theme['c-font-label']}>连接手表后可在这里查看手表本地的歌曲</Text>
@@ -595,20 +668,24 @@ export default () => {
           ? <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
               <Text style={styles.empty} size={13} color={theme['c-font-label']}>暂无歌曲。可以点上面的「选择本地音乐」，或在歌曲菜单里点「发送到手表」</Text>
             </View>
-          : songs.map(item => (
+          : shownSongs.length === 0
+            ? <View style={{ ...styles.card, backgroundColor: theme['c-primary-background'] }}>
+                <Text style={styles.empty} size={13} color={theme['c-font-label']}>当前筛选条件下没有歌曲</Text>
+              </View>
+            : shownSongs.map(item => (
               <View key={item.id} style={{ ...styles.songRow, backgroundColor: theme['c-primary-background'] }}>
                 <View style={styles.songMain}>
                   <Text style={styles.songName} size={15} color={theme['c-font']} numberOfLines={1}>{item.name ?? '未知歌曲'}</Text>
                   <Text style={styles.songSub} size={12} color={theme['c-font-label']} numberOfLines={1}>
                     {item.singer ?? '未知歌手'} · {formatSize(item.size)} · {(item.ext ?? '').toUpperCase()}
-                    {` · ${item.hasCover ? '有封面' : '无封面'}/${item.hasLyric ? '有歌词' : '无歌词'}`}
+                    {` · ${item.hasCover ? '有封面' : '无封面'}/${item.hasLyric ? '有歌词' : '无歌词'}/${item.hasBg ? '有背景' : '无背景'}`}
                   </Text>
                 </View>
                 <TouchableOpacity style={styles.delBtn} onPress={() => { void handleRemove(item.id) }}>
                   <Text size={12} color="#ff6b6b">删除</Text>
                 </TouchableOpacity>
               </View>
-          ))}
+            ))}
 
       <Text style={styles.footer} size={12} color={theme['c-font-label']}>
         发送歌曲：在搜索 / 歌单 / 我的列表里打开歌曲菜单，选择「发送到手表」。在线歌曲只把直链发给手表，由手表自己下载（手表上会显示全屏进度）。上面的「选择本地音乐」才走蓝牙分块把本地文件传进手表。
@@ -620,6 +697,18 @@ export default () => {
 const styles = createStyle({
   container: {
     flex: 1,
+  },
+  filterBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginBottom: 8,
+  },
+  filterChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    marginRight: 6,
+    marginBottom: 6,
   },
   content: {
     paddingHorizontal: 14,

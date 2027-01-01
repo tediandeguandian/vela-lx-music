@@ -8,8 +8,8 @@
 ## 目录结构
 
 ```
-mobile/    手机端（React Native，基于 lx-music-mobile 的修改版，versionName 0.0.5）
-watch/     手表端（Vela 快应用，JavaScript，versionName 0.0.5，含 7 个机型 profile）
+mobile/    手机端（React Native，基于 lx-music-mobile 的修改版，versionName 0.0.6）
+watch/     手表端（Vela 快应用，JavaScript，versionName 0.0.6，含 7 个机型 profile）
 ```
 
 ## 手机端相对上游的主要改动
@@ -20,7 +20,7 @@ watch/     手表端（Vela 快应用，JavaScript，versionName 0.0.5，含 7 �
 - **后台保活**：前台服务常驻（不连手表也可开启），空闲不持唤醒锁、空闲看门狗休眠不再 ping 手表；打开 App 自动连接手表并持续重试
 - **手表搜索/收藏/在线播放**：手机侧统一用本机洛雪 `search()` 与 `getMusicUrl()` 承接手表请求；手表端搜索支持拼音键盘输入
 - 新增 **单曲下载**：可导出到用户自选目录
-- 版本策略：当前版本 `0.0.5`（手机 / 手表 versionCode 均为 100）；APK 只构建 arm64-v8a，文件名不带 ABI 后缀
+- 版本策略：当前版本 `0.0.6`（手机端 versionCode 105 / 手表端 versionCode 108）；APK 只构建 arm64-v8a，文件名不带 ABI 后缀
 - 主题背景图改为 WebP 并裁剪多语言资源，减小安装包体积
 
 手机端完整说明见 [mobile/README.md](mobile/README.md)（上游 README）。

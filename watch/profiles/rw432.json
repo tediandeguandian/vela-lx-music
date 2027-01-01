@@ -11,9 +11,24 @@
   },
   "stage": {
     "scale": 1,
-    "x": 0,
+    "x": 0.0,
     "y": 0
   },
   "manifest": {},
-  "files": {}
+  "files": {},
+  "controls": {
+    "ring": 88,
+    "ringBorder": 4,
+    "play": 42,
+    "sideW": 80,
+    "sideH": 88,
+    "sideIcon": 56,
+    "sideGap": 10,
+    "bottomTop": 416,
+    "bottomH": 76,
+    "botBtnW": 112,
+    "botBtnH": 72,
+    "botIcon": 48,
+    "botGap": 8
+  }
 }

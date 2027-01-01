@@ -12,18 +12,25 @@ const base = {
 
 /* ---------------- resolveBack：每一层都回对上一级 ---------------- */
 assert.deepEqual(resolveBack({ ...base, view: 'list', delConfirm: true }), { act: 'del' })
-assert.deepEqual(resolveBack({ ...base, view: 'player', diagShow: true }), { act: 'diag' })
 // 浮层优先于页面层级：删除确认在「全部歌单」上弹出时，先关确认而不是回播放页
 assert.deepEqual(resolveBack({ ...base, view: 'menu', delConfirm: true }), { act: 'del' })
 
 assert.deepEqual(resolveBack({ ...base, view: 'list' }), { act: 'view', view: 'menu' })
 assert.deepEqual(resolveBack({ ...base, view: 'fav' }), { act: 'view', view: 'menu' })
+assert.deepEqual(resolveBack({ ...base, view: 'queue' }), { act: 'view', view: 'menu' })
+assert.deepEqual(resolveBack({ ...base, view: 'settings' }), { act: 'view', view: 'menu' })
 // 搜索音乐：回「全部歌单」；键盘开着时先收键盘（还在搜索页），再返回才走
 assert.deepEqual(resolveBack({ ...base, view: 'search' }), { act: 'view', view: 'menu' })
 assert.deepEqual(resolveBack({ ...base, view: 'search', kbOn: false }), { act: 'view', view: 'menu' })
 assert.deepEqual(resolveBack({ ...base, view: 'search', kbOn: true }), { act: 'kb' })
-// 诊断浮层压在搜索页上时还是先关浮层
-assert.deepEqual(resolveBack({ ...base, view: 'search', kbOn: true, diagShow: true }), { act: 'diag' })
+assert.deepEqual(resolveBack({ ...base, view: 'playlists' }), { act: 'view', view: 'menu' })
+assert.deepEqual(resolveBack({ ...base, view: 'pledit' }), { act: 'view', view: 'playlists' })
+assert.deepEqual(resolveBack({ ...base, view: 'pledit', plKbOn: true }), { act: 'kb' })
+assert.deepEqual(resolveBack({ ...base, view: 'playlists', plActionOn: true }), { act: 'pl_action' })
+assert.deepEqual(resolveBack({ ...base, view: 'playlists', plDelConfirm: true }), { act: 'pl_del' })
+assert.deepEqual(resolveBack({ ...base, view: 'playlists', plPickOn: true }), { act: 'pl_pick' })
+assert.deepEqual(resolveBack({ ...base, view: 'pldetail' }), { act: 'view', view: 'playlists' })
+assert.deepEqual(resolveBack({ ...base, view: 'pldetail', plPickOn: true }), { act: 'pl_pick' })
 assert.deepEqual(resolveBack({ ...base, view: 'menu' }), { act: 'view', view: 'player' })
 assert.deepEqual(resolveBack({ ...base, view: 'volume' }), { act: 'view', view: 'player' })
 

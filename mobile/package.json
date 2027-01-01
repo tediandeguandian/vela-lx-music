@@ -1,7 +1,7 @@
 {
   "name": "lx-music-mobile",
-  "version": "0.0.5",
-  "versionCode": 100,
+  "version": "0.0.6",
+  "versionCode": 105,
   "private": true,
   "scripts": {
     "dev": "react-native run-android --active-arch-only",
@@ -41,7 +41,7 @@
   "bugs": {
     "url": "https://github.com/tediandeguandian/vela-lx-music/issues"
   },
-  "homepage": "https://github.com/tediandeguandian/vela-lx-music#readme",
+  "homepage": "https://shuwang.dpdns.org",
   "dependencies": {
     "@craftzdog/react-native-buffer": "^6.1.2",
     "@react-native-async-storage/async-storage": "~2.1.2",

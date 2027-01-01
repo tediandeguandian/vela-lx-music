@@ -40,6 +40,12 @@ const STALL_MS = 12000
 const WATCH_MS = 2500
 /** 封面大小上限（和接收通道一致） */
 const MAX_ASSET_BYTES = 2 * 1024 * 1024
+/**
+ * 服务器忽略 Range、回 200 整包时，能接受的整包大小上限。
+ * 整包要先完整读进 JS 内存再分段写盘：手表内存极紧（以前多次因内存不足闪退/重启），
+ * 一首几 MB 的歌常驻内存很容易崩。超过这个上限就不硬下，标 canFallback 让调用方兜底。
+ */
+const MAX_WHOLE_BYTES = 1.5 * 1024 * 1024
 /** 断点标记：记住盘上的 .part 是哪首歌哪一版总长多少 */
 const DL_MARK = P.MUSIC_DIR + '_dl.json'
 const UA = 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
@@ -200,6 +206,12 @@ export function createDownloader(deps) {
     })
   }
 
+  function pAccess(uri) {
+    return new Promise((resolve) => {
+      try { FS.access(uri, (ok) => resolve(!!ok)) } catch (e) { resolve(false) }
+    })
+  }
+
   function pDelete(uri) {
     return new Promise((resolve) => {
       try { FS.deleteFile(uri, (ok) => resolve(!!ok)) } catch (e) { resolve(false) }
@@ -245,7 +257,7 @@ export function createDownloader(deps) {
     return new Promise((resolve, reject) => {
       const mod = getFetch()
       if (!mod || typeof mod.fetch !== 'function') {
-        reject(errOf('no_fetch', '手表不支持直连下载'))
+        reject(errOf('no_fetch', '当前手表无法直接下载'))
         return
       }
       let done = false
@@ -546,7 +558,7 @@ export function createDownloader(deps) {
     s.lastAt = now()
     const code = (e && e.code) || 'net'
     if (code === 'no_fetch') {
-      fail(s, 'no_fetch', '手表不支持直连下载', true)
+      fail(s, 'no_fetch', '当前手表无法直接下载', true)
       return
     }
     s.tries = (s.tries || 0) + 1
@@ -566,12 +578,12 @@ export function createDownloader(deps) {
     const headers = (res && res.headers) || {}
     if (code === 206) {
       const cr = parseContentRange(headerGet(headers, 'content-range'))
-      if (!cr) { fail(s, 'bad_range', '服务器返回的区间不对', true); return }
+      if (!cr) { fail(s, 'bad_range', '下载数据异常，请重试', true); return }
       if (cr.total > 0) s.total = cr.total
       if (cr.start !== rng.start) {
         // 服务器没按我们要的起点给（除了「从头开始」且本地也是从头的情况）都不认，避免写空洞
         if (!(cr.start === 0 && s.received === 0)) {
-          fail(s, 'bad_range', '服务器返回的区间不对', true)
+          fail(s, 'bad_range', '下载数据异常，请重试', true)
           return
         }
       }
@@ -586,13 +598,17 @@ export function createDownloader(deps) {
       return
     }
     if (code === 200) {
-      // 服务器忽略 Range，把整首塞回来了：能按 128KB 分段写盘就写，太大就不受这个罪，回落手机推送
+      // 服务器忽略 Range，把整首塞回来了：整包会先全部进 JS 内存（手表内存很紧），
+      // 只接受很小的整包（MAX_WHOLE_BYTES），大文件直接回落，不拿闪退冒险
       if (!bytes0 || !bytes0.length) { fail(s, 'bad_body', '下载数据为空', true); return }
-      if (bytes0.length > P.MAX_FILE_SIZE) { fail(s, 'too_large', '文件超过 32 MB 上限', false); return }
+      if (bytes0.length > MAX_WHOLE_BYTES) {
+        fail(s, 'too_large_whole', '歌曲文件较大，暂时无法下载', true)
+        return
+      }
       writeWhole(s, bytes0)
       return
     }
-    fail(s, 'http_' + (code || 0), code ? ('服务器返回 ' + code) : '下载地址没有响应', true)
+    fail(s, 'http_' + (code || 0), code ? '下载失败，请稍后重试' : '下载地址没有响应，请检查网络', true)
   }
 
   /** 206 正常分段：写到 part 的 pos 处 */
@@ -707,7 +723,8 @@ export function createDownloader(deps) {
               uri: s.finalUri,
               addedAt: now(),
               hasCover: !!assets.hasCover,
-              hasLyric: !!assets.hasLyric
+              hasLyric: !!assets.hasLyric,
+              hasBg: !!assets.hasBg
             }
             if (currentS === s) currentS = null
             D.state = 'done'
@@ -730,10 +747,26 @@ export function createDownloader(deps) {
     })
   }
 
-  /** 封面 / 歌词：失败不影响歌曲本身（和旧通道「附属文件有没有都能听」一致） */
+  /**
+   * 封面 / 歌词：失败不影响歌曲本身（和旧通道「附属文件有没有都能听」一致）。
+   * 下载直链是「拿到 URL 立刻回包」，封面地址/歌词随后以 online_dl_meta 补帧到达，
+   * 收尾时从 online 模块把那帧补进来（online_dl_res 里已经带了就不覆盖）。
+   * 注意：这里不再把封面原图直接写进 <sid>-bg.jpg 当背景 —— pBg 没有模糊滤镜，
+   * 原图当背景会清晰过亮、还吃内存；模糊背景只认手机端烘好的 online_bg 小图。
+   */
   function saveAssets(s) {
-    const info = s.info || {}
-    const out = { hasCover: false, hasLyric: false }
+    const info = Object.assign({}, s.info || {})
+    try {
+      const O = getOnline()
+      if (O && typeof O.getDlAssets === 'function') {
+        const late = O.getDlAssets(s.sid)
+        if (late) {
+          if (late.picUrl && !info.picUrl) info.picUrl = String(late.picUrl)
+          if (late.lyric && !info.lyric) info.lyric = String(late.lyric)
+        }
+      }
+    } catch (e) {}
+    const out = { hasCover: false, hasLyric: false, hasBg: false }
     const lyric = String(info.lyric || '')
     const pic = String(info.picUrl || '')
     let chain = Promise.resolve()
@@ -744,9 +777,13 @@ export function createDownloader(deps) {
       chain = chain.then(() => fetchAsset(pic).then((bytes) => {
         if (!bytes || !bytes.length) return false
         return pWriteBuf(P.coverUri(s.sid), exactCopy(bytes))
-      }).then((ok) => { if (ok) out.hasCover = true }))
+      }).then((ok) => {
+        // 封面写成了才算有封面；「以前已经写过的封面」在上面删旧条目的流程里不会被删，不必据此标记
+        if (ok) out.hasCover = true
+      }))
     }
-    return chain.then(() => out, () => out)
+    return chain.then(() => pAccess(P.bgUri(s.sid)))
+      .then((hasBg) => { out.hasBg = !!hasBg; return out }, () => out)
   }
 
   function fetchAsset(url) {
@@ -804,6 +841,21 @@ export function createDownloader(deps) {
   }
 }
 
-export const direct = createDownloader({})
+/**
+ * 生产实例挂在 globalThis.__lxDl：Vela 把不同页面打成独立 bundle，
+ * 模块级变量不共享；挂全局能保证所有页面用的是同一个下载器、同一份状态。
+ * （createDownloader(自定义 deps) 仍给每个测试/调用方独立实例，不受影响。）
+ */
+function sharedDirect() {
+  try {
+    if (root.__lxDl) return root.__lxDl
+    root.__lxDl = createDownloader({})
+    return root.__lxDl
+  } catch (e) {
+    return createDownloader({})
+  }
+}
+
+export const direct = sharedDirect()
 /** 默认导出就是生产实例：页面里 `import direct from '../../utils/dl.js'` 拿到它 */
 export default direct

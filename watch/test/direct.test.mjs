@@ -98,11 +98,15 @@ for (const f of ['b64.js', 'crc32.js', 'protocol.js', 'storage.js', 'api.js', 'f
   fs.writeFileSync(path.join(tmp, f), code)
 }
 
-// online.js 桩：只留 dl.js 用到的 getDlInfo（行为由 globalThis.__onlineDl 控制）
+// online.js 桩：只留 dl.js 用到的 getDlInfo / getDlAssets（行为由 globalThis.__onlineDl / __onlineDlAssets 控制）
 fs.writeFileSync(path.join(tmp, 'online.js'), `
 export function getDlInfo(item, cb) {
   if (typeof globalThis.__onlineDl === 'function') globalThis.__onlineDl(item, cb)
   else cb(null, 'no stub')
+}
+export function getDlAssets(sid) {
+  const m = globalThis.__onlineDlAssets
+  return m && m[sid] ? m[sid] : null
 }
 `)
 
@@ -267,6 +271,7 @@ const waitDone = (inst, ms = 8000) => waitFor(() => {
 const resetNet = () => {
   globalThis.__free = 1024 * 1024 * 1024
   globalThis.__onlineDl = null
+  globalThis.__onlineDlAssets = null
   globalThis.__lxFetchMod = null
 }
 
@@ -464,7 +469,7 @@ const resetNet = () => {
   let st = inst.getState()
   assert.equal(st.state, 'err')
   assert.equal(st.canFallback, true, '404 应回落到手机推送')
-  assert.equal(st.err, '服务器返回 404')
+  assert.equal(st.err, '下载失败，请稍后重试')
   assert.ok(!files.has(P.musicUri(SID, 'mp3')))
 
   // 无直链（手机端取不到）：不回落
@@ -489,7 +494,7 @@ const resetNet = () => {
   st = inst.getState()
   assert.equal(st.state, 'err')
   assert.equal(st.canFallback, true)
-  assert.equal(st.err, '手表不支持直连下载')
+  assert.equal(st.err, '当前手表无法直接下载')
 
   // 206 但没有 Content-Range：回落
   resetNet()
@@ -502,7 +507,7 @@ const resetNet = () => {
   st = inst.getState()
   assert.equal(st.state, 'err')
   assert.equal(st.canFallback, true)
-  assert.equal(st.err, '服务器返回的区间不对')
+  assert.equal(st.err, '下载数据异常，请重试')
 
   // 空间不足：不回落（手机推也一样没地方放）
   resetNet()
@@ -570,6 +575,49 @@ const resetNet = () => {
   assert.equal(inst.kick(), false, '下完后 kick 应返回 false')
   for (const k of Array.from(files.keys())) files.delete(k)
   console.log('PASS 息屏卡住：kick() 作废丢失的请求、重发当前段并从断点下完，字节一致')
+}
+
+/* ---------- 9) 200 整包太大（>1.5MB）：不硬读进内存，标 canFallback 回落 ---------- */
+{
+  resetNet()
+  const buf = crypto.randomBytes(2 * 1024 * 1024)
+  const { mod } = makeFetch(buf, { noRange: true })
+  globalThis.__lxFetchMod = mod
+  globalThis.__onlineDl = (item, cb) => cb({ url: 'http://cdn.example/huge.mp3', ext: 'mp3', picUrl: '', lyric: '' }, '')
+  const inst = createDownloader({})
+  inst.start(SONG)
+  await waitDone(inst)
+  const st = inst.getState()
+  assert.equal(st.state, 'err', '200 整包超过上限应失败')
+  assert.equal(st.err, '歌曲文件较大，暂时无法下载')
+  assert.equal(st.canFallback, true, '超限应允许走兜底通道')
+  assert.equal(files.has(P.musicUri(SID, 'mp3')), false, '不应写出半截/整包文件')
+  for (const k of Array.from(files.keys())) files.delete(k)
+  console.log('PASS 200 整包超限：不整包进内存，标 canFallback 回落')
+}
+
+/* ---------- 10) 直连下载的封面/歌词补帧（online_dl_meta → getDlAssets）：收尾时补写歌词 ---------- */
+{
+  resetNet()
+  for (const k of Array.from(files.keys())) files.delete(k)
+  const buf = crypto.randomBytes(300 * 1000)
+  const { mod } = makeFetch(buf, {})
+  globalThis.__lxFetchMod = mod
+  // online_dl_res 只带直链（新协议）：封面/歌词随后由 online_dl_meta 补帧，写进 online 模块的 dlAssets
+  globalThis.__onlineDl = (item, cb) => {
+    globalThis.__onlineDlAssets = { [SID]: { picUrl: '', lyric: '[00:00.00]补帧歌词' } }
+    cb({ url: 'http://cdn.example/late.mp3', ext: 'mp3', picUrl: '', lyric: '' }, '')
+  }
+  const inst = createDownloader({})
+  inst.start(SONG)
+  await waitDone(inst)
+  const st = inst.getState()
+  assert.equal(st.state, 'done', '应下载完成，got=' + JSON.stringify({ state: st.state, err: st.err }))
+  assert.equal(files.get(P.lyricUri(SID)).toString('utf8'), '[00:00.00]补帧歌词', '收尾时应写进补帧歌词')
+  // 没有 online_bg 时不应把原图/封面写进 <sid>-bg.jpg（背景只认手机烘好的模糊图）
+  assert.equal(files.has(P.bgUri(SID)), false, '不应自己生成 -bg.jpg')
+  for (const k of Array.from(files.keys())) files.delete(k)
+  console.log('PASS 封面/歌词补帧：online_dl_meta 的歌词收尾补写；未模糊原图不写进 -bg.jpg')
 }
 
 console.log('ALL DIRECT DOWNLOAD TESTS PASSED')
